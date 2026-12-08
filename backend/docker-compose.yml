@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ct
+      POSTGRES_USER: ct
+      POSTGRES_PASSWORD: ct
+    ports:
+      - "5432:5432"
+    volumes:
+      - ct-pgdata:/var/lib/postgresql/data
+
+volumes:
+  ct-pgdata:
