@@ -9,10 +9,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.method.ParameterErrors;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.util.stream.Collectors;
@@ -46,7 +48,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.CONFLICT, "This was changed by someone else; reload and try again");
     }
 
-    /** Lists every invalid field, e.g. "phone must not be blank; role must not be null". */
+    /** Invalid request body on endpoints that validate only the body. */
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
                                                                   HttpHeaders headers,
@@ -56,6 +58,32 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 .map(error -> error.getField() + " " + error.getDefaultMessage())
                 .sorted()
                 .collect(Collectors.joining("; "));
+        return badRequest(detail);
+    }
+
+    /**
+     * Invalid input on endpoints that validate path variables too; Spring then reports body and
+     * path errors together here instead of in {@link #handleMethodArgumentNotValid}.
+     */
+    @Override
+    protected ResponseEntity<Object> handleHandlerMethodValidationException(HandlerMethodValidationException ex,
+                                                                            HttpHeaders headers,
+                                                                            HttpStatusCode status,
+                                                                            WebRequest request) {
+        String detail = ex.getParameterValidationResults().stream()
+                .flatMap(result -> result instanceof ParameterErrors bodyErrors
+                        ? bodyErrors.getFieldErrors().stream()
+                                .map(error -> error.getField() + " " + error.getDefaultMessage())
+                        : result.getResolvableErrors().stream()
+                                .map(error -> result.getMethodParameter().getParameterName()
+                                        + " " + error.getDefaultMessage()))
+                .sorted()
+                .collect(Collectors.joining("; "));
+        return badRequest(detail);
+    }
+
+    /** Lists every invalid field, e.g. "phone must not be blank; role must not be null". */
+    private static ResponseEntity<Object> badRequest(String detail) {
         return ResponseEntity.badRequest().body(ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail));
     }
 

@@ -193,7 +193,8 @@ class AuthAndAccessIntegrationTest {
                 .andExpect(jsonPath("$.detail").value("role must not be null"));
 
         mvc.perform(get("/projects/{id}/members", 0).header("Authorization", bearer(owner)))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("projectId must be greater than 0"));
     }
 
     // ---------- config is read live from the table ----------
