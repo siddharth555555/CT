@@ -35,6 +35,8 @@ public enum ErrorCode {
     PROJECT_NOT_FOUND(HttpStatus.NOT_FOUND, "Project not found"),
     MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "Member not found"),
     SUPPLIER_NOT_FOUND(HttpStatus.NOT_FOUND, "Supplier not found"),
+    STAGE_NOT_FOUND(HttpStatus.NOT_FOUND, "Stage not found"),
+    MILESTONE_NOT_FOUND(HttpStatus.NOT_FOUND, "Milestone not found"),
 
     // 405 / 415
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "This HTTP method is not supported here"),
@@ -43,6 +45,11 @@ public enum ErrorCode {
     // 409 Conflict
     ALREADY_MEMBER(HttpStatus.CONFLICT, "This person is already a member of the project"),
     LAST_OWNER(HttpStatus.CONFLICT, "A project must keep at least one owner"),
+    PROJECT_ALREADY_STARTED(HttpStatus.CONFLICT, "This project has already started"),
+    PROJECT_NOT_ACTIVE(HttpStatus.CONFLICT, "The project must be started (ACTIVE) for this"),
+    INVALID_STATUS_CHANGE(HttpStatus.CONFLICT,
+            "Use Start to begin a project; a started project can't go back to PLANNING"),
+    INVALID_MILESTONE_STATE(HttpStatus.CONFLICT, "This milestone can't do that in its current state"),
     DATA_CONFLICT(HttpStatus.CONFLICT, "This conflicts with existing data"),
     CONCURRENT_UPDATE(HttpStatus.CONFLICT, "This was changed by someone else; reload and try again"),
 

@@ -40,9 +40,24 @@ public class ProjectAccess {
      */
     @Transactional(readOnly = true)
     public boolean can(Long projectId, String permission) {
-        Permission required = Permission.valueOf(permission);
+        return has(projectId, Permission.valueOf(permission));
+    }
+
+    /** Same check as {@link #can}, for use inside services (e.g. to decide what to show). */
+    @Transactional(readOnly = true)
+    public boolean has(Long projectId, Permission permission) {
+        return configService.permissionsFor(roleOf(projectId)).contains(permission);
+    }
+
+    /**
+     * The caller's role on a project: their member role, else SUPPLIER if they're a linked supplier.
+     *
+     * @throws ApiException PROJECT_NOT_FOUND if neither
+     */
+    @Transactional(readOnly = true)
+    public Role roleOf(Long projectId) {
         Long userId = CurrentUser.id();
-        Role role = members.findByProjectIdAndUserIdAndRemovedAtIsNull(projectId, userId)
+        return members.findByProjectIdAndUserIdAndRemovedAtIsNull(projectId, userId)
                 .map(ProjectMember::getRole)
                 .orElseGet(() -> {
                     if (suppliers.existsByProjectIdAndSupplierUserIdAndRemovedAtIsNull(projectId, userId)) {
@@ -50,6 +65,5 @@ public class ProjectAccess {
                     }
                     throw new ApiException(ErrorCode.PROJECT_NOT_FOUND);
                 });
-        return configService.permissionsFor(role).contains(required);
     }
 }

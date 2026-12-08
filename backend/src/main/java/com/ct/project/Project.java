@@ -1,6 +1,8 @@
 package com.ct.project;
 
+import com.ct.common.ApiException;
 import com.ct.common.BaseEntity;
+import com.ct.common.ErrorCode;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -70,6 +72,8 @@ public class Project extends BaseEntity {
     /**
      * Replaces the project's details. A null status keeps the current one; attributes are replaced
      * as a whole. Inputs are expected to be validated by the caller.
+     *
+     * @throws ApiException INVALID_STATUS_CHANGE if this would leave or re-enter PLANNING; use {@link #start}
      */
     public void updateDetails(String name, ProjectType projectType, ContractType contractType, BigDecimal budget,
                               ProjectStatus status, LocalDate startDate, LocalDate targetEndDate,
@@ -78,13 +82,38 @@ public class Project extends BaseEntity {
         this.projectType = projectType;
         this.contractType = contractType;
         this.budget = budget;
-        if (status != null) {
+        if (status != null && status != this.status) {
+            if (this.status == ProjectStatus.PLANNING || status == ProjectStatus.PLANNING) {
+                throw new ApiException(ErrorCode.INVALID_STATUS_CHANGE);
+            }
             this.status = status;
         }
         this.startDate = startDate;
         this.targetEndDate = targetEndDate;
         this.attributes.clear();
         this.attributes.putAll(attributes);
+    }
+
+    /**
+     * Moves a PLANNING project to ACTIVE. The recorded start date is kept; if none, it becomes today.
+     *
+     * @throws ApiException PROJECT_ALREADY_STARTED if the project is not in PLANNING
+     */
+    public void start(LocalDate today) {
+        if (status != ProjectStatus.PLANNING) {
+            throw new ApiException(ErrorCode.PROJECT_ALREADY_STARTED);
+        }
+        status = ProjectStatus.ACTIVE;
+        if (startDate == null) {
+            startDate = today;
+        }
+    }
+
+    /** Throws PROJECT_NOT_ACTIVE unless the project is ACTIVE. */
+    public void requireActive() {
+        if (status != ProjectStatus.ACTIVE) {
+            throw new ApiException(ErrorCode.PROJECT_NOT_ACTIVE);
+        }
     }
 
     public String getName() {

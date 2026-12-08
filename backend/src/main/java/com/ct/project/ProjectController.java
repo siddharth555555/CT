@@ -52,7 +52,7 @@ public class ProjectController {
     @GetMapping("/{projectId}")
     @PreAuthorize("@access.can(#projectId, 'VIEW_PROJECT')")
     public ProjectDetailResponse details(@PathVariable @Positive Long projectId) {
-        return projectService.details(projectId, CurrentUser.id());
+        return projectService.details(projectId);
     }
 
     /** Replaces the project's details. Send the full set: omitted optional fields are cleared. */
@@ -60,7 +60,14 @@ public class ProjectController {
     @PreAuthorize("@access.can(#projectId, 'EDIT_PROJECT')")
     public ProjectDetailResponse updateDetails(@PathVariable @Positive Long projectId,
                                                @Valid @RequestBody ProjectRequest request) {
-        return projectService.updateDetails(projectId, CurrentUser.id(), request);
+        return projectService.updateDetails(projectId, request);
+    }
+
+    /** Starts the project: ACTIVE, start date (today if none), stages created from config. */
+    @PostMapping("/{projectId}/start")
+    @PreAuthorize("@access.can(#projectId, 'START_PROJECT')")
+    public ProjectDetailResponse start(@PathVariable @Positive Long projectId) {
+        return projectService.start(projectId);
     }
 
     @GetMapping("/{projectId}/members")

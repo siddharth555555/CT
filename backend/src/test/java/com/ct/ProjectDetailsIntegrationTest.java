@@ -48,11 +48,7 @@ class ProjectDetailsIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$[0].status").value("PLANNING"));
 
         // A viewer can read the details but not edit them
-        mvc.perform(post("/projects/{id}/members", projectId)
-                        .header("Authorization", bearer(owner))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"phone\":\"9600000002\",\"role\":\"VIEWER\"}"))
-                .andExpect(status().isCreated());
+        addMember(owner, projectId, "9600000002", "VIEWER");
         mvc.perform(get("/projects/{id}", projectId).header("Authorization", bearer(viewer)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.myRole").value("VIEWER"));
@@ -69,8 +65,14 @@ class ProjectDetailsIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.budget").doesNotExist())
                 .andExpect(jsonPath("$.attributes.CITY").value("Noida"))
                 .andExpect(jsonPath("$.attributes.SOCIETY_NAME").doesNotExist());
+        // Status leaves PLANNING only through Start
         replace(owner, projectId, "{\"name\":\"Mehra flat 2\",\"projectType\":\"RENOVATION\",\"status\":\"ACTIVE\"}")
-                .andExpect(jsonPath("$.status").value("ACTIVE"));
+                .andExpect(status().isConflict())
+                .andExpect(code("INVALID_STATUS_CHANGE"));
+        mvc.perform(post("/projects/{id}/start", projectId).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk());
+        replace(owner, projectId, "{\"name\":\"Mehra flat 2\",\"projectType\":\"RENOVATION\",\"status\":\"ON_HOLD\"}")
+                .andExpect(jsonPath("$.status").value("ON_HOLD"));
     }
 
     @Test
@@ -100,10 +102,7 @@ class ProjectDetailsIntegrationTest extends ApiTestSupport {
     void supplierCannotSeeProjectDetails() throws Exception {
         String owner = login("9600000021");
         long projectId = createProject(owner, "Rao house");
-        mvc.perform(post("/projects/{id}/suppliers", projectId)
-                        .header("Authorization", bearer(owner))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"phone\":\"9600000022\",\"items\":[\"SAND\"]}"))
+        addSupplier(owner, projectId, "{\"phone\":\"9600000022\",\"items\":[\"SAND\"]}")
                 .andExpect(status().isOk());
         String supplier = login("9600000022");
 

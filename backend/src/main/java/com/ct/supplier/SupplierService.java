@@ -53,8 +53,7 @@ public class SupplierService {
     public ProjectSupplierResponse addToProject(Long projectId, AddSupplierRequest request) {
         String phone = PhoneNumbers.normalize(request.phone());
         Set<String> items = validItems(request.items());
-        Project project = projects.findById(projectId)
-                .orElseThrow(() -> new ApiException(ErrorCode.PROJECT_NOT_FOUND));
+        Project project = projects.getOrThrow(projectId);
 
         Supplier supplier = suppliers.findByPhone(phone)
                 .orElseGet(() -> suppliers.save(new Supplier(phone, null)));

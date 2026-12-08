@@ -6,6 +6,9 @@ package com.ct.rbac;
 public enum Permission {
     VIEW_PROJECT,
     EDIT_PROJECT,
+    START_PROJECT,
+    UPDATE_STAGE,
+    MANAGE_MILESTONES,
     MANAGE_MEMBERS,
     MANAGE_SUPPLIERS,
     APPROVE_MILESTONE,

@@ -6,6 +6,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -43,6 +44,29 @@ abstract class ApiTestSupport {
                 .andExpect(jsonPath("$.myRole").value("OWNER"))
                 .andReturn().getResponse().getContentAsString();
         return ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
+
+    /** Owner adds a member by phone with a role; returns the response body. */
+    protected String addMember(String ownerToken, long projectId, String phone, String role) throws Exception {
+        return mvc.perform(post("/projects/{id}/members", projectId)
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"" + phone + "\",\"role\":\"" + role + "\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+    }
+
+    /** POST /projects/{id}/suppliers with the given JSON body. */
+    protected ResultActions addSupplier(String token, long projectId, String json) throws Exception {
+        return mvc.perform(post("/projects/{id}/suppliers", projectId)
+                .header("Authorization", bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
+    /** Reads a numeric id from a JSON body. */
+    protected static long idAt(String body, String path) {
+        return ((Number) JsonPath.read(body, path)).longValue();
     }
 
     protected static String loginJson(String phone, String otp, String name) {

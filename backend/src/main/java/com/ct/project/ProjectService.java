@@ -2,6 +2,7 @@ package com.ct.project;
 
 import com.ct.common.ApiException;
 import com.ct.common.Codes;
+import com.ct.common.Dates;
 import com.ct.common.ErrorCode;
 import com.ct.common.PhoneNumbers;
 import com.ct.common.Text;
@@ -11,7 +12,9 @@ import com.ct.project.dto.MemberResponse;
 import com.ct.project.dto.ProjectDetailResponse;
 import com.ct.project.dto.ProjectRequest;
 import com.ct.project.dto.ProjectResponse;
+import com.ct.rbac.ProjectAccess;
 import com.ct.rbac.Role;
+import com.ct.stage.StageService;
 import com.ct.supplier.ProjectSupplierRepository;
 import com.ct.user.AppUser;
 import com.ct.user.AppUserRepository;
@@ -37,14 +40,19 @@ public class ProjectService {
     private final AppUserRepository users;
     private final ProjectSupplierRepository suppliers;
     private final ConfigService configService;
+    private final ProjectAccess access;
+    private final StageService stageService;
 
     public ProjectService(ProjectRepository projects, ProjectMemberRepository members, AppUserRepository users,
-                          ProjectSupplierRepository suppliers, ConfigService configService) {
+                          ProjectSupplierRepository suppliers, ConfigService configService, ProjectAccess access,
+                          StageService stageService) {
         this.projects = projects;
         this.members = members;
         this.users = users;
         this.suppliers = suppliers;
         this.configService = configService;
+        this.access = access;
+        this.stageService = stageService;
     }
 
     /** Creates a project with its details; the creator becomes its OWNER. */
@@ -63,18 +71,18 @@ public class ProjectService {
 
     /** Full details of one project, with the caller's role on it. */
     @Transactional(readOnly = true)
-    public ProjectDetailResponse details(Long projectId, Long userId) {
-        Project project = findProject(projectId);
-        return ProjectDetailResponse.from(project, roleOf(projectId, userId));
+    public ProjectDetailResponse details(Long projectId) {
+        Project project = projects.getOrThrow(projectId);
+        return ProjectDetailResponse.from(project, access.roleOf(projectId));
     }
 
     /** Replaces a project's details (name, type, budget, dates, attributes...). */
     @Transactional
-    public ProjectDetailResponse updateDetails(Long projectId, Long userId, ProjectRequest request) {
-        Project project = findProject(projectId);
+    public ProjectDetailResponse updateDetails(Long projectId, ProjectRequest request) {
+        Project project = projects.getOrThrow(projectId);
         applyDetails(project, request);
         projects.flush();
-        return ProjectDetailResponse.from(project, roleOf(projectId, userId));
+        return ProjectDetailResponse.from(project, access.roleOf(projectId));
     }
 
     /**
@@ -114,7 +122,7 @@ public class ProjectService {
             throw new ApiException(ErrorCode.INVALID_ROLE);
         }
         String phone = PhoneNumbers.normalize(request.phone());
-        Project project = findProject(projectId);
+        Project project = projects.getOrThrow(projectId);
         AppUser user = users.findByPhone(phone)
                 .orElseGet(() -> users.save(new AppUser(phone, Text.trimToNull(request.name()))));
 
@@ -131,6 +139,19 @@ public class ProjectService {
         // Write now so createdAt/version are filled in the response.
         members.flush();
         return MemberResponse.from(member);
+    }
+
+    /**
+     * Starts a PLANNING project: status becomes ACTIVE, the start date is set to today if none was
+     * recorded, and the stages for its type are created from config.
+     */
+    @Transactional
+    public ProjectDetailResponse start(Long projectId) {
+        Project project = projects.getOrThrow(projectId);
+        project.start(Dates.today());
+        stageService.createFromTemplate(project);
+        projects.flush();
+        return ProjectDetailResponse.from(project, access.roleOf(projectId));
     }
 
     /**
@@ -155,18 +176,6 @@ public class ProjectService {
         }
         project.updateDetails(request.name().trim(), request.projectType(), request.contractType(),
                 request.budget(), request.status(), request.startDate(), request.targetEndDate(), attributes);
-    }
-
-    private Project findProject(Long projectId) {
-        return projects.findById(projectId)
-                .orElseThrow(() -> new ApiException(ErrorCode.PROJECT_NOT_FOUND));
-    }
-
-    /** The caller's member role; SUPPLIER if they reached here as a linked supplier. */
-    private Role roleOf(Long projectId, Long userId) {
-        return members.findByProjectIdAndUserIdAndRemovedAtIsNull(projectId, userId)
-                .map(ProjectMember::getRole)
-                .orElse(Role.SUPPLIER);
     }
 
     /** Removes a member but keeps their row and history. A project always keeps at least one owner. */

@@ -3,7 +3,6 @@ package com.ct;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
-import org.springframework.test.web.servlet.ResultActions;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
@@ -127,14 +126,5 @@ class SupplierIntegrationTest extends ApiTestSupport {
         addSupplier(owner, projectId, "{\"phone\":\"9700000022\",\"items\":[\"TILES\"]}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.registered").value(true));
-    }
-
-    // ---------- helpers ----------
-
-    private ResultActions addSupplier(String token, long projectId, String json) throws Exception {
-        return mvc.perform(post("/projects/{id}/suppliers", projectId)
-                .header("Authorization", bearer(token))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(json));
     }
 }
