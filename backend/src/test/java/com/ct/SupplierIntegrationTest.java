@@ -2,13 +2,8 @@ package com.ct;
 
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.ResultMatcher;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
@@ -22,14 +17,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Suppliers: shared across projects by phone, items merged per project, linked on login,
  * and limited access (no project details). Phone numbers here start with 97 to avoid clashes.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-class SupplierIntegrationTest {
+class SupplierIntegrationTest extends ApiTestSupport {
 
     private static final String SUPPLIER_PHONE = "9700000002";
-
-    @Autowired
-    private MockMvc mvc;
 
     @Test
     void supplierIsSharedMergedLinkedAndLimited() throws Exception {
@@ -146,30 +136,5 @@ class SupplierIntegrationTest {
                 .header("Authorization", bearer(token))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json));
-    }
-
-    private String login(String phone) throws Exception {
-        String body = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"phone\":\"" + phone + "\",\"otp\":\"123456\"}"))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        return JsonPath.read(body, "$.token");
-    }
-
-    private long createProject(String token, String name) throws Exception {
-        String body = mvc.perform(post("/projects").header("Authorization", bearer(token))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"" + name + "\"}"))
-                .andExpect(status().isCreated())
-                .andReturn().getResponse().getContentAsString();
-        return ((Number) JsonPath.read(body, "$.id")).longValue();
-    }
-
-    private static ResultMatcher code(String errorCode) {
-        return jsonPath("$.code").value(errorCode);
-    }
-
-    private static String bearer(String token) {
-        return "Bearer " + token;
     }
 }

@@ -1,0 +1,62 @@
+package com.ct;
+
+import com.jayway.jsonpath.JsonPath;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultMatcher;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Shared setup and helpers for API integration tests. The app runs on an in-memory database built by
+ * the real Flyway migrations, shared by all tests, so each test uses its own phone numbers.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+abstract class ApiTestSupport {
+
+    protected static final String DUMMY_OTP = "123456";
+
+    @Autowired
+    protected MockMvc mvc;
+
+    /** Logs in with the dummy OTP and returns the token. */
+    protected String login(String phone) throws Exception {
+        String body = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson(phone, DUMMY_OTP, null)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return JsonPath.read(body, "$.token");
+    }
+
+    /** Creates a project as the given user (who becomes OWNER) and returns its id. */
+    protected long createProject(String token, String name) throws Exception {
+        String body = mvc.perform(post("/projects").header("Authorization", bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"" + name + "\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.myRole").value("OWNER"))
+                .andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
+
+    protected static String loginJson(String phone, String otp, String name) {
+        return name == null
+                ? "{\"phone\":\"" + phone + "\",\"otp\":\"" + otp + "\"}"
+                : "{\"phone\":\"" + phone + "\",\"otp\":\"" + otp + "\",\"name\":\"" + name + "\"}";
+    }
+
+    /** Matches the error response's {@code code} field. */
+    protected static ResultMatcher code(String errorCode) {
+        return jsonPath("$.code").value(errorCode);
+    }
+
+    protected static String bearer(String token) {
+        return "Bearer " + token;
+    }
+}

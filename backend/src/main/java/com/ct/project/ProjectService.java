@@ -3,6 +3,7 @@ package com.ct.project;
 import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
 import com.ct.common.PhoneNumbers;
+import com.ct.common.Text;
 import com.ct.project.dto.AddMemberRequest;
 import com.ct.project.dto.MemberResponse;
 import com.ct.project.dto.ProjectResponse;
@@ -87,7 +88,7 @@ public class ProjectService {
         Project project = projects.findById(projectId)
                 .orElseThrow(() -> new ApiException(ErrorCode.PROJECT_NOT_FOUND));
         AppUser user = users.findByPhone(phone)
-                .orElseGet(() -> users.save(new AppUser(phone, trimToNull(request.name()))));
+                .orElseGet(() -> users.save(new AppUser(phone, Text.trimToNull(request.name()))));
 
         ProjectMember member = members.findByProjectIdAndUserId(projectId, user.getId())
                 .map(existing -> {
@@ -115,9 +116,5 @@ public class ProjectService {
             throw new ApiException(ErrorCode.LAST_OWNER);
         }
         member.remove();
-    }
-
-    private static String trimToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
     }
 }

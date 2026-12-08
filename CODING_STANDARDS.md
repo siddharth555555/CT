@@ -1,0 +1,112 @@
+# CT Coding Standards
+
+Rules for every change in this repo. Review each PR or commit against this list.
+Items marked **(owner rule)** come straight from the project owner. The rest are standard practice.
+
+---
+
+## 1. Working process
+
+- **Step by step.** Build one small piece, verify it, then move on. **(owner rule)**
+- **Plan first, in few words.** For anything non-trivial, write a short plan (tables, endpoints, behaviour) and get a yes before coding. "Don't code yet" means plan only. **(owner rule)**
+- **Short communication.** Plans and replies use as few words as possible: tables and bullets, no essays. **(owner rule)**
+- **Done means green CI.** A change isn't done until GitHub Actions passes (backend `mvn verify` + frontend lint/build).
+- **Update the docs with every change** **(owner rule)**:
+  - the "CT Backend: What's Built" doc (sections, diagrams, change log)
+  - `README.md` (endpoints, data model, config)
+- **Commits:** one logical change per commit. The subject line says what changed, the body says why.
+
+## 2. Data model
+
+- **No unnecessary tables.** Every new table must justify itself. Before adding one, ask: can an existing table, a column or a config row hold this? **(owner rule)**
+- **Separate tables only for a real one-to-many or many-to-many.** Example: `app_user` vs `project_member`, because one person has a different role per project.
+- **Common tracking fields.** Every entity extends `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`). Never redeclare these. **(owner rule)**
+  - The only exception is a pure value list owned by a parent, e.g. `project_supplier_item`. The parent's tracking fields cover it.
+- **Soft delete for relationships.** Membership-type rows (`project_member`, `project_supplier`) set `removed_at` and are never deleted, so history stays valid. Re-adding reactivates the row.
+- **Constraints in the DB:** unique keys, foreign keys and NOT NULL go in the migration, not just in code.
+- **Phones** are always stored normalized (`+91XXXXXXXXXX`) via `PhoneNumbers.normalize`.
+
+## 3. Migrations
+
+- **Flyway only.** `spring.jpa.hibernate.ddl-auto=none`. Hibernate never changes the schema.
+- **New change = new file** (`V<n>__what.sql`). Never edit a migration that has been applied anywhere.
+- **Comment each table** in SQL: what it is and why it exists.
+- **Data fixes go in the same migration** as the schema change that needs them, e.g. renaming a role.
+
+## 4. Configuration
+
+- **Business config lives in the `app_config` table, not `application.properties`.** This covers roles → permissions, OTP, TTLs, public paths and item lists. **(owner rule)**
+- `application.properties` holds only infrastructure (DB URL, ports) and env-var placeholders.
+- **No cache, no Redis** for now. Config is read live on every call, so an edit applies on the next request. **(owner rule)**
+- **Validate at startup.** Every key is checked in `ConfigService.validate`, and a bad row stops the app from starting. A new key must get a validation rule and a test.
+- **Fail safe at runtime.** An unknown permission grants nothing; it never grants everything.
+- **Secrets come from env vars** (`APP_JWT_SECRET`). Never commit them.
+
+## 5. Security & access
+
+- **Stateless JWT.** Everything is private by default; public paths come only from config.
+- **Project access** uses `@PreAuthorize("@access.can(#projectId, 'PERMISSION')")` on the controller method. Never hand-roll checks in services.
+  - Not a member or linked supplier → **404** (don't reveal the project exists)
+  - Linked, but the role lacks the permission → **403**
+- **Permissions in code, mapping in config.** Code checks a `Permission`; which `Role` has it lives in `app_config`.
+- **Suppliers are not members.** Only the `SUPPLIER` role applies to them, and it has no `VIEW_PROJECT`.
+
+## 6. Error handling
+
+- **One mapping class: `ErrorCode`.** Every error's code, HTTP status and message is defined there and nowhere else. **(owner rule)**
+- **Throw only `new ApiException(ErrorCode.X)`.** No `ResponseStatusException`, no inline messages, no custom exception classes.
+- **One response shape** (RFC 9457 ProblemDetail + `code`, plus `errors` for field problems), built only by `GlobalExceptionHandler`. That includes Spring Security's 401/403.
+- **Unexpected errors** are logged server-side and return `INTERNAL_ERROR`. Never leak a stack trace or SQL.
+- **Clients branch on `code`,** never on message text.
+
+## 7. Validation **(owner rule)**
+
+- **Shape checks on the DTO and path variables:** `@NotBlank`, `@Size`, `@Pattern`, `@Positive`, `@NotEmpty`, with `@Valid` on the body. Every input field gets limits.
+- **Business checks in the service,** thrown as an `ErrorCode`. Examples: item in config list, last owner, already member.
+- **Normalize input once,** at the service entry: trim, upper-case codes, normalize the phone.
+
+## 8. Code structure
+
+- **Package by feature:** `user`, `project`, `supplier`, `config`, `rbac`, `security`, `common`.
+- **Thin controllers:** routing, `@Valid`, `@PreAuthorize`, then call the service. No logic.
+- **Services hold the rules and transactions:** `@Transactional` on writes, `@Transactional(readOnly = true)` on reads.
+- **Repositories:** derived queries first. Use `@EntityGraph` to avoid N+1 queries on list endpoints.
+- **No unnecessary classes or DTOs.** **(owner rule)**
+  - DTOs are Java `record`s with a static `from(entity)` mapper.
+  - Add a DTO only when the API shape differs from what exists. Reuse existing ones (e.g. `ProjectResponse`).
+  - No mapper frameworks, no interfaces with a single implementation, no empty layers.
+- **No code duplication.** **(owner rule)**
+  - Shared helpers go in `common` (`PhoneNumbers`, `Text`). Shared test helpers go in `ApiTestSupport`.
+  - Before adding a private helper, check that it doesn't already exist elsewhere.
+- **Entities protect their state.** Expose intent methods (`remove()`, `reactivate()`, `mergeItems()`, `nameIfMissing()`), not bare setters.
+- **Readable over clever.** Short methods, clear names, early returns.
+
+## 9. Comments **(owner rule)**
+
+- A **Javadoc on every class** says what it is and any rule a reader must know.
+- **Public service and controller methods** document behaviour and edge cases (what happens on duplicate, removed, missing).
+- Comments explain **why**, not what the code already says. Delete stale comments.
+
+## 10. Testing
+
+- **Integration tests per feature** (`*IntegrationTest extends ApiTestSupport`) run against H2 in PostgreSQL mode with the real migrations.
+- **Each test uses its own phone-number range** (the DB is shared).
+- **Cover every rule:**
+  - the happy path
+  - each `ErrorCode` the feature can throw
+  - 401 / 403 / 404 access
+  - validation messages
+- **Unit tests** for pure logic (config validation, phone normalization).
+- **Assert on `code`,** not on message text, except for validation messages, which are part of the API.
+
+## 11. Checklist before pushing
+
+- [ ] No new table that a column, an existing table or config could cover
+- [ ] Entities extend `BaseEntity`; migration is a new `V<n>` file with comments
+- [ ] New config keys are validated at startup and tested
+- [ ] Every error goes through `ErrorCode` / `ApiException`
+- [ ] DTO fields and path variables validated
+- [ ] No duplicated helper code; no unused class, DTO or import
+- [ ] `@PreAuthorize` on every project-scoped endpoint
+- [ ] Tests added; CI green
+- [ ] README + "What's Built" doc updated

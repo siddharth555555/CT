@@ -3,6 +3,7 @@ package com.ct.supplier;
 import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
 import com.ct.common.PhoneNumbers;
+import com.ct.common.Text;
 import com.ct.config.ConfigService;
 import com.ct.project.Project;
 import com.ct.project.ProjectRepository;
@@ -57,7 +58,7 @@ public class SupplierService {
 
         Supplier supplier = suppliers.findByPhone(phone)
                 .orElseGet(() -> suppliers.save(new Supplier(phone, null)));
-        supplier.nameIfMissing(trimToNull(request.name()));
+        supplier.nameIfMissing(Text.trimToNull(request.name()));
         // If this phone already has an account, link it now rather than waiting for their next login.
         if (!supplier.isRegistered()) {
             users.findByPhone(phone).ifPresent(supplier::linkUser);
@@ -128,9 +129,5 @@ public class SupplierService {
             items.add(code);
         }
         return items;
-    }
-
-    private static String trimToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
     }
 }

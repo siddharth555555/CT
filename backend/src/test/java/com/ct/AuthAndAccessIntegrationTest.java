@@ -4,13 +4,8 @@ import com.ct.common.ErrorCode;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.ResultMatcher;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -24,14 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * against an in-memory database built by the real Flyway migrations.
  * Each test uses its own phone numbers because the database is shared.
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-class AuthAndAccessIntegrationTest {
-
-    private static final String DUMMY_OTP = "123456";
-
-    @Autowired
-    private MockMvc mvc;
+class AuthAndAccessIntegrationTest extends ApiTestSupport {
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -273,38 +261,5 @@ class AuthAndAccessIntegrationTest {
         mvc.perform(get("/me").header("Authorization", "Bearer not-a-real-token"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(code("INVALID_TOKEN"));
-    }
-
-    // ---------- helpers ----------
-
-    private String login(String phone) throws Exception {
-        String body = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .content(loginJson(phone, DUMMY_OTP, null)))
-                .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        return JsonPath.read(body, "$.token");
-    }
-
-    private long createProject(String token, String name) throws Exception {
-        ResultActions result = mvc.perform(post("/projects").header("Authorization", bearer(token))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"" + name + "\"}"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.myRole").value("OWNER"));
-        return ((Number) JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$.id")).longValue();
-    }
-
-    private static String loginJson(String phone, String otp, String name) {
-        return name == null
-                ? "{\"phone\":\"" + phone + "\",\"otp\":\"" + otp + "\"}"
-                : "{\"phone\":\"" + phone + "\",\"otp\":\"" + otp + "\",\"name\":\"" + name + "\"}";
-    }
-
-    private static ResultMatcher code(String errorCode) {
-        return jsonPath("$.code").value(errorCode);
-    }
-
-    private static String bearer(String token) {
-        return "Bearer " + token;
     }
 }

@@ -3,6 +3,7 @@ package com.ct.user;
 import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
 import com.ct.common.PhoneNumbers;
+import com.ct.common.Text;
 import com.ct.config.ConfigService;
 import com.ct.security.JwtService;
 import com.ct.supplier.SupplierService;
@@ -47,7 +48,7 @@ public class AuthService {
             throw new ApiException(ErrorCode.INVALID_OTP);
         }
 
-        String name = trimToNull(request.name());
+        String name = Text.trimToNull(request.name());
         AppUser user = users.findByPhone(phone)
                 .orElseGet(() -> users.save(new AppUser(phone, name)));
         if (user.getName() == null && name != null) {
@@ -80,9 +81,5 @@ public class AuthService {
         byte[] expected = configService.dummyOtp().getBytes(StandardCharsets.UTF_8);
         byte[] actual = otp.trim().getBytes(StandardCharsets.UTF_8);
         return MessageDigest.isEqual(expected, actual);
-    }
-
-    private static String trimToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
     }
 }
