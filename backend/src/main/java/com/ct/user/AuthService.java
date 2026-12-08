@@ -5,6 +5,7 @@ import com.ct.common.ErrorCode;
 import com.ct.common.PhoneNumbers;
 import com.ct.config.ConfigService;
 import com.ct.security.JwtService;
+import com.ct.supplier.SupplierService;
 import com.ct.user.dto.LoginRequest;
 import com.ct.user.dto.LoginResponse;
 import com.ct.user.dto.UserResponse;
@@ -24,15 +25,19 @@ public class AuthService {
     private final AppUserRepository users;
     private final ConfigService configService;
     private final JwtService jwtService;
+    private final SupplierService supplierService;
 
-    public AuthService(AppUserRepository users, ConfigService configService, JwtService jwtService) {
+    public AuthService(AppUserRepository users, ConfigService configService, JwtService jwtService,
+                       SupplierService supplierService) {
         this.users = users;
         this.configService = configService;
         this.jwtService = jwtService;
+        this.supplierService = supplierService;
     }
 
     /**
-     * Logs in with phone + OTP and returns a token. Creates the user on first login.
+     * Logs in with phone + OTP and returns a token. Creates the user on first login, and links them
+     * to a supplier contact with the same phone, if one exists.
      * Until a real OTP provider exists, the only accepted OTP is {@code auth.dummy-otp}.
      */
     @Transactional
@@ -48,6 +53,7 @@ public class AuthService {
         if (user.getName() == null && name != null) {
             user.setName(name);
         }
+        supplierService.linkOnLogin(user);
 
         Jwt token = jwtService.issue(user);
         return new LoginResponse(token.getTokenValue(), token.getExpiresAt(), UserResponse.from(user));

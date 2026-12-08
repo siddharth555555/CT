@@ -15,6 +15,8 @@ public enum ErrorCode {
     VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "Some fields are missing or invalid"),
     MALFORMED_REQUEST(HttpStatus.BAD_REQUEST, "Request body is missing or is not valid JSON"),
     INVALID_PHONE(HttpStatus.BAD_REQUEST, "phone must be a valid 10-digit Indian mobile number"),
+    INVALID_ROLE(HttpStatus.BAD_REQUEST, "SUPPLIER can't be a member; add them as a supplier instead"),
+    INVALID_SUPPLY_ITEM(HttpStatus.BAD_REQUEST, "One or more items are not in the allowed supply list"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
     // 401 Unauthorized
@@ -30,6 +32,7 @@ public enum ErrorCode {
     ENDPOINT_NOT_FOUND(HttpStatus.NOT_FOUND, "No such endpoint"),
     PROJECT_NOT_FOUND(HttpStatus.NOT_FOUND, "Project not found"),
     MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "Member not found"),
+    SUPPLIER_NOT_FOUND(HttpStatus.NOT_FOUND, "Supplier not found"),
 
     // 405 / 415
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "This HTTP method is not supported here"),

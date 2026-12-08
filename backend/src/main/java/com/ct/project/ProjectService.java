@@ -7,12 +7,16 @@ import com.ct.project.dto.AddMemberRequest;
 import com.ct.project.dto.MemberResponse;
 import com.ct.project.dto.ProjectResponse;
 import com.ct.rbac.Role;
+import com.ct.supplier.ProjectSupplierRepository;
 import com.ct.user.AppUser;
 import com.ct.user.AppUserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Projects and their members. Permission checks happen in the controller ({@code @PreAuthorize});
@@ -24,11 +28,14 @@ public class ProjectService {
     private final ProjectRepository projects;
     private final ProjectMemberRepository members;
     private final AppUserRepository users;
+    private final ProjectSupplierRepository suppliers;
 
-    public ProjectService(ProjectRepository projects, ProjectMemberRepository members, AppUserRepository users) {
+    public ProjectService(ProjectRepository projects, ProjectMemberRepository members, AppUserRepository users,
+                          ProjectSupplierRepository suppliers) {
         this.projects = projects;
         this.members = members;
         this.users = users;
+        this.suppliers = suppliers;
     }
 
     /** Creates a project; the creator becomes its OWNER. */
@@ -40,12 +47,22 @@ public class ProjectService {
         return ProjectResponse.from(members.save(new ProjectMember(project, creator, Role.OWNER)));
     }
 
-    /** Projects where the user is an active member, oldest first. */
+    /**
+     * The user's projects: first where they're an active member, then where they're an active supplier
+     * (role SUPPLIER). If they're both on one project, the member role wins.
+     */
     @Transactional(readOnly = true)
     public List<ProjectResponse> listFor(Long userId) {
-        return members.findByUserIdAndRemovedAtIsNullOrderByIdAsc(userId).stream()
-                .map(ProjectResponse::from)
-                .toList();
+        List<ProjectResponse> result = new ArrayList<>(
+                members.findByUserIdAndRemovedAtIsNullOrderByIdAsc(userId).stream()
+                        .map(ProjectResponse::from)
+                        .toList());
+        Set<Long> memberOf = result.stream().map(ProjectResponse::id).collect(Collectors.toSet());
+        suppliers.findBySupplierUserIdAndRemovedAtIsNullOrderByIdAsc(userId).stream()
+                .filter(link -> !memberOf.contains(link.getProject().getId()))
+                .map(link -> ProjectResponse.forSupplier(link.getProject()))
+                .forEach(result::add);
+        return result;
     }
 
     /** Active members of a project, oldest first. */
@@ -59,9 +76,13 @@ public class ProjectService {
     /**
      * Adds a person by phone. Creates the user if the number is new.
      * A previously removed member is brought back with the new role; an active one is a 409.
+     * SUPPLIER is not a member role: suppliers are added through the suppliers endpoint.
      */
     @Transactional
     public MemberResponse addMember(Long projectId, AddMemberRequest request) {
+        if (request.role() == Role.SUPPLIER) {
+            throw new ApiException(ErrorCode.INVALID_ROLE);
+        }
         String phone = PhoneNumbers.normalize(request.phone());
         Project project = projects.findById(projectId)
                 .orElseThrow(() -> new ApiException(ErrorCode.PROJECT_NOT_FOUND));

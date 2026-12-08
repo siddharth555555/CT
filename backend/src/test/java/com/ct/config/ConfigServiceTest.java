@@ -18,6 +18,7 @@ class ConfigServiceTest {
         rows.put("auth.dummy-otp", "123456");
         rows.put("auth.token-ttl-days", "7");
         rows.put("auth.public-paths", "/health, /auth/login");
+        rows.put("supply.items", "CEMENT, SAND");
         for (Role role : Role.values()) {
             rows.put("rbac.role." + role, "VIEW_PROJECT");
         }
@@ -32,7 +33,7 @@ class ConfigServiceTest {
     @Test
     void reportsUnknownPermission() {
         Map<String, String> rows = validRows();
-        rows.put("rbac.role.DEALER", "VIEW_PROJECT,FLY_TO_MOON");
+        rows.put("rbac.role.SUPPLIER", "VIEW_PROJECT,FLY_TO_MOON");
 
         assertThat(ConfigService.validate(rows))
                 .anyMatch(error -> error.contains("unknown permission 'FLY_TO_MOON'"));
@@ -47,6 +48,16 @@ class ConfigServiceTest {
         assertThat(ConfigService.validate(rows))
                 .anyMatch(error -> error.contains("unknown role 'PLUMBER'"))
                 .anyMatch(error -> error.contains("rbac.role.VIEWER is missing"));
+    }
+
+    @Test
+    void reportsBadSupplyItems() {
+        Map<String, String> rows = validRows();
+        rows.put("supply.items", "CEMENT,red bricks");
+        assertThat(ConfigService.validate(rows)).anyMatch(error -> error.contains("'red bricks'"));
+
+        rows.remove("supply.items");
+        assertThat(ConfigService.validate(rows)).anyMatch(error -> error.contains("supply.items is missing"));
     }
 
     @Test

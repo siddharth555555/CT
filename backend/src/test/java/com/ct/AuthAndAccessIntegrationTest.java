@@ -127,7 +127,7 @@ class AuthAndAccessIntegrationTest {
         mvc.perform(post("/projects/{id}/members", projectId)
                         .header("Authorization", bearer(owner))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"phone\":\"9822222222\",\"role\":\"DEALER\"}"))
+                        .content("{\"phone\":\"9822222222\",\"role\":\"VIEWER\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(code("ALREADY_MEMBER"));
 
@@ -143,7 +143,7 @@ class AuthAndAccessIntegrationTest {
         mvc.perform(post("/projects/{id}/members", projectId)
                         .header("Authorization", bearer(contractor))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"phone\":\"9844444444\",\"role\":\"DEALER\"}"))
+                        .content("{\"phone\":\"9844444444\",\"role\":\"VIEWER\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(code("ACCESS_DENIED"));
 

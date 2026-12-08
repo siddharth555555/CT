@@ -30,6 +30,10 @@ public class ConfigService {
     static final String TOKEN_TTL_DAYS = "auth.token-ttl-days";
     static final String PUBLIC_PATHS = "auth.public-paths";
     static final String ROLE_PREFIX = "rbac.role.";
+    static final String SUPPLY_ITEMS = "supply.items";
+
+    /** Item codes look like CEMENT or TMT_STEEL. */
+    private static final String ITEM_CODE_REGEX = "[A-Z][A-Z0-9_]*";
 
     private static final Logger log = LoggerFactory.getLogger(ConfigService.class);
 
@@ -97,6 +101,11 @@ public class ConfigService {
         return permissions;
     }
 
+    /** Item codes a supplier can be tagged with, e.g. CEMENT, SAND. */
+    public Set<String> supplyItems() {
+        return Set.copyOf(splitList(required(SUPPLY_ITEMS)));
+    }
+
     /**
      * Checks a full set of config rows and returns every problem found (empty if valid).
      */
@@ -120,6 +129,16 @@ public class ConfigService {
         for (String path : splitList(rows.get(PUBLIC_PATHS))) {
             if (!path.startsWith("/")) {
                 errors.add(PUBLIC_PATHS + " entry '" + path + "' must start with /");
+            }
+        }
+
+        List<String> items = splitList(rows.get(SUPPLY_ITEMS));
+        if (items.isEmpty()) {
+            errors.add(SUPPLY_ITEMS + " is missing or empty");
+        }
+        for (String item : items) {
+            if (!item.matches(ITEM_CODE_REGEX)) {
+                errors.add(SUPPLY_ITEMS + " entry '" + item + "' must be UPPER_CASE letters, digits or _");
             }
         }
 

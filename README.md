@@ -41,8 +41,15 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `POST /projects`, `GET /projects` | Any logged-in user (creator becomes OWNER) |
 | `GET /projects/{id}/members` | Members with `VIEW_PROJECT` |
 | `POST /projects/{id}/members`, `DELETE /projects/{id}/members/{memberId}` | Members with `MANAGE_MEMBERS` |
+| `GET /projects/{id}/suppliers` | Members with `VIEW_PROJECT` |
+| `POST /projects/{id}/suppliers`, `DELETE /projects/{id}/suppliers/{supplierId}` | Members with `MANAGE_SUPPLIERS` |
+| `GET /me/supplier` | A logged-in supplier: their projects (name only) and all items merged |
 
 Non-members get `404` for a project; members without the permission get `403`.
+
+**Suppliers** (dealer / agent / dalal) are not members. They're shared across projects by phone, can be just a contact,
+and are linked to a user when someone logs in with that phone. On projects they're linked to they get the
+`SUPPLIER` role's permissions (no `VIEW_PROJECT`). Adding a supplier again merges the new items into that project's list.
 
 ### Errors
 
@@ -68,11 +75,13 @@ Four tables, all extending `BaseEntity` (`id`, `created_at`, `updated_at`, `crea
 - `app_user`: phone (unique), name, token_version
 - `project`: name
 - `project_member`: project, user, role, removed_at (one row per person per project)
+- `supplier`: phone, name, user (null until they log in); shared across projects
+- `project_supplier`: project, supplier, removed_at; items in `project_supplier_item`
 - `app_config`: config_key, config_value, description
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by `V2__seed_config.sql`). List values are comma-separated, e.g. `rbac.role.DEALER = VIEW_PROJECT,RECORD_DELIVERY`.
+Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by `V2__seed_config.sql`, `V3__suppliers.sql`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
 - Every row is validated at startup; the app won't start if any are wrong.
@@ -88,6 +97,7 @@ Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_
 | `rbac` | `Role`, `Permission`, `ProjectAccess` (the `@access.can` check) |
 | `user` | Users, login, `/me` (`dto/` for requests and responses) |
 | `project` | Projects and members (`dto/` for requests and responses) |
+| `supplier` | Suppliers and project linking |
 
 ## Frontend
 
