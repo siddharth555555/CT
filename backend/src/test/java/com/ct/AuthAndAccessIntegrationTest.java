@@ -61,6 +61,12 @@ class AuthAndAccessIntegrationTest {
         mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginJson("12345", DUMMY_OTP, null)))
                 .andExpect(status().isBadRequest())
+                .andExpect(code("VALIDATION_FAILED"));
+
+        // Right shape, but Indian mobiles start with 6-9
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("5876543210", DUMMY_OTP, null)))
+                .andExpect(status().isBadRequest())
                 .andExpect(code("INVALID_PHONE"));
     }
 
