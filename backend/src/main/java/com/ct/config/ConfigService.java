@@ -33,6 +33,8 @@ public class ConfigService {
     static final String ROLE_PREFIX = "rbac.role.";
     static final String SUPPLY_ITEMS = "supply.items";
     static final String PROJECT_ATTRIBUTES = "project.attributes";
+    static final String SUPPLY_UNITS = "supply.units";
+    static final String PAYMENT_MODES = "payment.modes";
     static final String STAGES_PREFIX = "stages.";
 
     /** Config rows that hold a list of codes, e.g. CEMENT or SOCIETY_NAME. One stage list per project type. */
@@ -110,6 +112,16 @@ public class ConfigService {
         return Set.copyOf(splitList(required(SUPPLY_ITEMS)));
     }
 
+    /** Units an order line may use, e.g. BAG, TON. */
+    public Set<String> supplyUnits() {
+        return Set.copyOf(splitList(required(SUPPLY_UNITS)));
+    }
+
+    /** Payment modes, e.g. UPI, CASH. */
+    public Set<String> paymentModes() {
+        return Set.copyOf(splitList(required(PAYMENT_MODES)));
+    }
+
     /** Stage codes, in order, that a project of this type starts with. */
     public List<String> stagesFor(ProjectType type) {
         return splitList(required(STAGES_PREFIX + type));
@@ -181,7 +193,7 @@ public class ConfigService {
     }
 
     private static List<String> codeListKeys() {
-        List<String> keys = new ArrayList<>(List.of(SUPPLY_ITEMS, PROJECT_ATTRIBUTES));
+        List<String> keys = new ArrayList<>(List.of(SUPPLY_ITEMS, SUPPLY_UNITS, PAYMENT_MODES, PROJECT_ATTRIBUTES));
         for (ProjectType type : ProjectType.values()) {
             keys.add(STAGES_PREFIX + type);
         }

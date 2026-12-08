@@ -1,0 +1,110 @@
+package com.ct.order;
+
+import com.ct.order.dto.BillRequest;
+import com.ct.order.dto.CreateOrderRequest;
+import com.ct.order.dto.DeliveryRequest;
+import com.ct.order.dto.OrderResponse;
+import com.ct.order.dto.StockResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * Orders, their deliveries and bills, and the project's stock. A supplier only ever sees their own
+ * orders (others are 404 to them).
+ */
+@RestController
+@RequestMapping("/projects/{projectId}")
+public class OrderController {
+
+    private final OrderService orderService;
+
+    public OrderController(OrderService orderService) {
+        this.orderService = orderService;
+    }
+
+    @PostMapping("/orders")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("@access.can(#projectId, 'PLACE_ORDER')")
+    public OrderResponse place(@PathVariable @Positive Long projectId,
+                               @Valid @RequestBody CreateOrderRequest request) {
+        return orderService.place(projectId, request);
+    }
+
+    @GetMapping("/orders")
+    @PreAuthorize("@access.can(#projectId, 'VIEW_ORDERS')")
+    public List<OrderResponse> list(@PathVariable @Positive Long projectId) {
+        return orderService.list(projectId);
+    }
+
+    @GetMapping("/orders/{orderId}")
+    @PreAuthorize("@access.can(#projectId, 'VIEW_ORDERS')")
+    public OrderResponse get(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId) {
+        return orderService.get(projectId, orderId);
+    }
+
+    @PostMapping("/orders/{orderId}/accept")
+    @PreAuthorize("@access.can(#projectId, 'RESPOND_ORDER')")
+    public OrderResponse accept(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId) {
+        return orderService.accept(projectId, orderId);
+    }
+
+    @PostMapping("/orders/{orderId}/reject")
+    @PreAuthorize("@access.can(#projectId, 'RESPOND_ORDER')")
+    public OrderResponse reject(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId) {
+        return orderService.reject(projectId, orderId);
+    }
+
+    @PostMapping("/orders/{orderId}/cancel")
+    @PreAuthorize("@access.can(#projectId, 'PLACE_ORDER')")
+    public OrderResponse cancel(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId) {
+        return orderService.cancel(projectId, orderId);
+    }
+
+    @PostMapping("/orders/{orderId}/lines/{lineId}/delivery")
+    @PreAuthorize("@access.can(#projectId, 'RECORD_DELIVERY')")
+    public OrderResponse recordDelivery(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
+                                        @PathVariable @Positive Long lineId,
+                                        @Valid @RequestBody DeliveryRequest request) {
+        return orderService.recordDelivery(projectId, orderId, lineId, request);
+    }
+
+    @PutMapping("/orders/{orderId}/lines/{lineId}/bill")
+    @PreAuthorize("@access.can(#projectId, 'RECORD_DELIVERY')")
+    public OrderResponse setBill(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
+                                 @PathVariable @Positive Long lineId, @Valid @RequestBody BillRequest request) {
+        return orderService.setBill(projectId, orderId, lineId, request);
+    }
+
+    @PostMapping("/orders/{orderId}/lines/{lineId}/confirm")
+    @PreAuthorize("@access.can(#projectId, 'CONFIRM_DELIVERY')")
+    public OrderResponse confirm(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
+                                 @PathVariable @Positive Long lineId) {
+        return orderService.checkDelivery(projectId, orderId, lineId, true);
+    }
+
+    @PostMapping("/orders/{orderId}/lines/{lineId}/dispute")
+    @PreAuthorize("@access.can(#projectId, 'CONFIRM_DELIVERY')")
+    public OrderResponse dispute(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
+                                 @PathVariable @Positive Long lineId) {
+        return orderService.checkDelivery(projectId, orderId, lineId, false);
+    }
+
+    /** Ordered / delivered / confirmed per item, across live orders. */
+    @GetMapping("/stock")
+    @PreAuthorize("@access.can(#projectId, 'VIEW_PROJECT')")
+    public List<StockResponse> stock(@PathVariable @Positive Long projectId) {
+        return orderService.stock(projectId);
+    }
+}

@@ -19,6 +19,8 @@ class ConfigServiceTest {
         rows.put("auth.token-ttl-days", "7");
         rows.put("auth.public-paths", "/health, /auth/login");
         rows.put("supply.items", "CEMENT, SAND");
+        rows.put("supply.units", "BAG, TON");
+        rows.put("payment.modes", "UPI, CASH");
         rows.put("project.attributes", "CITY, PLOT_SIZE");
         rows.put("stages.NEW_BUILD", "FOUNDATION, SLAB");
         rows.put("stages.RENOVATION", "DEMOLITION");

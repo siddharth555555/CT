@@ -1,0 +1,206 @@
+package com.ct.order;
+
+import com.ct.common.ApiException;
+import com.ct.common.Codes;
+import com.ct.common.Dates;
+import com.ct.common.ErrorCode;
+import com.ct.common.Text;
+import com.ct.config.ConfigService;
+import com.ct.order.dto.BillRequest;
+import com.ct.order.dto.CreateOrderRequest;
+import com.ct.order.dto.DeliveryRequest;
+import com.ct.order.dto.OrderLineRequest;
+import com.ct.order.dto.OrderResponse;
+import com.ct.order.dto.StockResponse;
+import com.ct.payment.PaymentService;
+import com.ct.project.Project;
+import com.ct.project.ProjectRepository;
+import com.ct.rbac.Permission;
+import com.ct.rbac.ProjectAccess;
+import com.ct.rbac.Role;
+import com.ct.security.CurrentUser;
+import com.ct.supplier.ProjectSupplier;
+import com.ct.supplier.ProjectSupplierRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Consumer;
+
+/**
+ * Orders to suppliers (roadmap F14, F16, F22). Members see all of a project's orders; a supplier sees
+ * and acts on only their own. Money (total / paid / balance) is shown to those with VIEW_PAYMENTS
+ * and to the order's own supplier.
+ */
+@Service
+public class OrderService {
+
+    /** Orders that don't count towards stock. */
+    private static final Set<OrderStatus> DEAD = EnumSet.of(OrderStatus.REJECTED, OrderStatus.CANCELLED);
+
+    private final PurchaseOrderRepository orders;
+    private final ProjectRepository projects;
+    private final ProjectSupplierRepository projectSuppliers;
+    private final ConfigService configService;
+    private final ProjectAccess access;
+    private final PaymentService paymentService;
+
+    public OrderService(PurchaseOrderRepository orders, ProjectRepository projects,
+                        ProjectSupplierRepository projectSuppliers, ConfigService configService,
+                        ProjectAccess access, PaymentService paymentService) {
+        this.orders = orders;
+        this.projects = projects;
+        this.projectSuppliers = projectSuppliers;
+        this.configService = configService;
+        this.access = access;
+        this.paymentService = paymentService;
+    }
+
+    /**
+     * Places an order with a supplier linked to the project. Items and units must be in config; the
+     * ordered items are also merged into the supplier's item list for this project.
+     */
+    @Transactional
+    public OrderResponse place(Long projectId, CreateOrderRequest request) {
+        Project project = projects.getOrThrow(projectId);
+        ProjectSupplier link = projectSuppliers.findByProjectIdAndSupplierId(projectId, request.supplierId())
+                .filter(ProjectSupplier::isActive)
+                .orElseThrow(() -> new ApiException(ErrorCode.SUPPLIER_NOT_FOUND));
+
+        Set<String> allowedItems = configService.supplyItems();
+        Set<String> allowedUnits = configService.supplyUnits();
+        PurchaseOrder order = new PurchaseOrder(project, link.getSupplier(), Text.trimToNull(request.notes()));
+        List<String> items = new ArrayList<>();
+        for (OrderLineRequest line : request.lines()) {
+            String item = Codes.require(line.item(), allowedItems, ErrorCode.INVALID_SUPPLY_ITEM);
+            String unit = Codes.require(line.unit(), allowedUnits, ErrorCode.INVALID_UNIT);
+            order.addLine(item, unit, line.quantity(), line.rate());
+            items.add(item);
+        }
+        link.mergeItems(items);
+        orders.saveAndFlush(order);
+        return detail(projectId, order);
+    }
+
+    /** Newest first. A supplier gets only their own orders. */
+    @Transactional(readOnly = true)
+    public List<OrderResponse> list(Long projectId) {
+        List<PurchaseOrder> found = isSupplier(projectId)
+                ? orders.findByProjectIdAndSupplierUserIdOrderByIdDesc(projectId, CurrentUser.id())
+                : orders.findByProjectIdOrderByIdDesc(projectId);
+        boolean seesAllMoney = access.has(projectId, Permission.VIEW_PAYMENTS);
+        Map<Long, BigDecimal> paid = paymentService.paidByOrder(projectId);
+        return found.stream()
+                .map(o -> OrderResponse.from(o, seesAllMoney || isOwn(o)
+                        ? paymentService.forOrder(o, paid.getOrDefault(o.getId(), BigDecimal.ZERO)) : null, null))
+                .toList();
+    }
+
+    /** One order with its lines, and its payments if the caller may see them. */
+    @Transactional(readOnly = true)
+    public OrderResponse get(Long projectId, Long orderId) {
+        return detail(projectId, visibleOrder(projectId, orderId));
+    }
+
+    @Transactional
+    public OrderResponse accept(Long projectId, Long orderId) {
+        return change(projectId, orderId, PurchaseOrder::accept);
+    }
+
+    @Transactional
+    public OrderResponse reject(Long projectId, Long orderId) {
+        return change(projectId, orderId, PurchaseOrder::reject);
+    }
+
+    @Transactional
+    public OrderResponse cancel(Long projectId, Long orderId) {
+        return change(projectId, orderId, PurchaseOrder::cancel);
+    }
+
+    /** Adds a delivery to a line (date defaults to today), with the bill if it came along. */
+    @Transactional
+    public OrderResponse recordDelivery(Long projectId, Long orderId, Long lineId, DeliveryRequest request) {
+        return change(projectId, orderId, order -> {
+            order.recordDelivery(lineId, request.quantity(),
+                    request.deliveredOn() != null ? request.deliveredOn() : Dates.today());
+            String billNo = Text.trimToNull(request.billNo());
+            if (billNo != null) {
+                order.setBill(lineId, billNo, request.billDate());
+            }
+        });
+    }
+
+    @Transactional
+    public OrderResponse setBill(Long projectId, Long orderId, Long lineId, BillRequest request) {
+        return change(projectId, orderId, order -> order.setBill(lineId, request.billNo().trim(), request.billDate()));
+    }
+
+    /** Site confirms (true) or disputes (false) a line's recorded delivery. */
+    @Transactional
+    public OrderResponse checkDelivery(Long projectId, Long orderId, Long lineId, boolean ok) {
+        return change(projectId, orderId, order -> order.checkDelivery(lineId, ok, CurrentUser.id()));
+    }
+
+    /**
+     * Ordered, delivered and confirmed quantity per item and unit, over all orders that aren't
+     * rejected or cancelled. Usage from the daily log will be subtracted later.
+     */
+    @Transactional(readOnly = true)
+    public List<StockResponse> stock(Long projectId) {
+        Map<String, BigDecimal[]> totals = new TreeMap<>();
+        for (PurchaseOrder order : orders.findByProjectIdAndStatusNotIn(projectId, DEAD)) {
+            for (OrderLine line : order.getLines()) {
+                BigDecimal[] t = totals.computeIfAbsent(line.getItem() + "|" + line.getUnit(),
+                        k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
+                t[0] = t[0].add(line.getQuantity());
+                t[1] = t[1].add(line.getDeliveredQty());
+                if (line.getDeliveryStatus() == DeliveryStatus.CONFIRMED) {
+                    t[2] = t[2].add(line.getDeliveredQty());
+                }
+            }
+        }
+        return totals.entrySet().stream().map(e -> {
+            String[] key = e.getKey().split("\\|");
+            BigDecimal[] t = e.getValue();
+            return new StockResponse(key[0], key[1], t[0], t[1], t[2]);
+        }).toList();
+    }
+
+    private OrderResponse change(Long projectId, Long orderId, Consumer<PurchaseOrder> action) {
+        PurchaseOrder order = visibleOrder(projectId, orderId);
+        action.accept(order);
+        orders.flush();
+        return detail(projectId, order);
+    }
+
+    private OrderResponse detail(Long projectId, PurchaseOrder order) {
+        boolean seesMoney = access.has(projectId, Permission.VIEW_PAYMENTS) || isOwn(order);
+        return seesMoney
+                ? OrderResponse.from(order, paymentService.forOrder(order), paymentService.listForOrder(order.getId()))
+                : OrderResponse.from(order, null, null);
+    }
+
+    /** The order, if the caller may see it: members see all, a supplier only their own (else 404). */
+    private PurchaseOrder visibleOrder(Long projectId, Long orderId) {
+        PurchaseOrder order = orders.getOrThrow(orderId, projectId);
+        if (isSupplier(projectId) && !isOwn(order)) {
+            throw new ApiException(ErrorCode.ORDER_NOT_FOUND);
+        }
+        return order;
+    }
+
+    private boolean isSupplier(Long projectId) {
+        return access.roleOf(projectId) == Role.SUPPLIER;
+    }
+
+    private static boolean isOwn(PurchaseOrder order) {
+        return order.getSupplier().getUser() != null
+                && order.getSupplier().getUser().getId().equals(CurrentUser.id());
+    }
+}

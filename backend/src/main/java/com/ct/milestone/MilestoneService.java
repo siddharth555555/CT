@@ -3,6 +3,7 @@ package com.ct.milestone;
 import com.ct.common.Text;
 import com.ct.milestone.dto.CreateMilestoneRequest;
 import com.ct.milestone.dto.MilestoneResponse;
+import com.ct.payment.PaymentService;
 import com.ct.project.Project;
 import com.ct.project.ProjectRepository;
 import com.ct.stage.ProjectStage;
@@ -10,7 +11,9 @@ import com.ct.stage.ProjectStageRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Contract payment milestones (roadmap F12). Can be set up before the project starts;
@@ -22,12 +25,14 @@ public class MilestoneService {
     private final MilestoneRepository milestones;
     private final ProjectRepository projects;
     private final ProjectStageRepository stages;
+    private final PaymentService paymentService;
 
     public MilestoneService(MilestoneRepository milestones, ProjectRepository projects,
-                            ProjectStageRepository stages) {
+                            ProjectStageRepository stages, PaymentService paymentService) {
         this.milestones = milestones;
         this.projects = projects;
         this.stages = stages;
+        this.paymentService = paymentService;
     }
 
     @Transactional
@@ -35,14 +40,17 @@ public class MilestoneService {
         Project project = projects.getOrThrow(projectId);
         ProjectStage stage = request.stageId() == null ? null : stages.getOrThrow(request.stageId(), projectId);
         Milestone milestone = milestones.save(new Milestone(project, stage, request.title().trim(), request.amount()));
-        milestones.flush();
-        return MilestoneResponse.from(milestone);
+        return saved(milestone);
     }
 
-    /** Oldest first. */
+    /** Oldest first, each with what's been paid against it. */
     @Transactional(readOnly = true)
     public List<MilestoneResponse> list(Long projectId) {
-        return milestones.findByProjectIdOrderByIdAsc(projectId).stream().map(MilestoneResponse::from).toList();
+        Map<Long, BigDecimal> paid = paymentService.paidByMilestone(projectId);
+        return milestones.findByProjectIdOrderByIdAsc(projectId).stream()
+                .map(m -> MilestoneResponse.from(m,
+                        paymentService.forMilestone(m, paid.getOrDefault(m.getId(), BigDecimal.ZERO))))
+                .toList();
     }
 
     /** Contractor asks for payment of a milestone. Project must be ACTIVE. */
@@ -68,9 +76,9 @@ public class MilestoneService {
         return saved(milestone);
     }
 
-    /** Writes now so updatedAt/version are current in the response. */
+    /** Writes now so ids and timestamps are current in the response. */
     private MilestoneResponse saved(Milestone milestone) {
         milestones.flush();
-        return MilestoneResponse.from(milestone);
+        return MilestoneResponse.from(milestone, paymentService.forMilestone(milestone));
     }
 }

@@ -19,6 +19,9 @@ public enum ErrorCode {
     INVALID_SUPPLY_ITEM(HttpStatus.BAD_REQUEST, "One or more items are not in the allowed supply list"),
     INVALID_PROJECT_ATTRIBUTE(HttpStatus.BAD_REQUEST, "One or more detail fields are not in the allowed list"),
     INVALID_DATE_RANGE(HttpStatus.BAD_REQUEST, "targetEndDate can't be before startDate"),
+    INVALID_UNIT(HttpStatus.BAD_REQUEST, "Unit is not in the allowed list"),
+    INVALID_PAYMENT_MODE(HttpStatus.BAD_REQUEST, "Payment mode is not in the allowed list"),
+    INVALID_PAYMENT_TARGET(HttpStatus.BAD_REQUEST, "Give exactly one of orderId or milestoneId"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
     // 401 Unauthorized
@@ -37,6 +40,8 @@ public enum ErrorCode {
     SUPPLIER_NOT_FOUND(HttpStatus.NOT_FOUND, "Supplier not found"),
     STAGE_NOT_FOUND(HttpStatus.NOT_FOUND, "Stage not found"),
     MILESTONE_NOT_FOUND(HttpStatus.NOT_FOUND, "Milestone not found"),
+    ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "Order not found"),
+    ORDER_LINE_NOT_FOUND(HttpStatus.NOT_FOUND, "Order line not found"),
 
     // 405 / 415
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "This HTTP method is not supported here"),
@@ -50,6 +55,10 @@ public enum ErrorCode {
     INVALID_STATUS_CHANGE(HttpStatus.CONFLICT,
             "Use Start to begin a project; a started project can't go back to PLANNING"),
     INVALID_MILESTONE_STATE(HttpStatus.CONFLICT, "This milestone can't do that in its current state"),
+    INVALID_ORDER_STATE(HttpStatus.CONFLICT, "This order can't do that in its current state"),
+    INVALID_DELIVERY_STATE(HttpStatus.CONFLICT, "This delivery can't do that in its current state"),
+    DELIVERY_EXCEEDS_ORDER(HttpStatus.CONFLICT, "Delivered quantity can't be more than ordered"),
+    OVERPAYMENT(HttpStatus.CONFLICT, "Payment is more than the balance due"),
     DATA_CONFLICT(HttpStatus.CONFLICT, "This conflicts with existing data"),
     CONCURRENT_UPDATE(HttpStatus.CONFLICT, "This was changed by someone else; reload and try again"),
 
