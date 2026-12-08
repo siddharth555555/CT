@@ -71,12 +71,14 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **Thin controllers:** routing, `@Valid`, `@PreAuthorize`, then call the service. No logic.
 - **Services hold the rules and transactions:** `@Transactional` on writes, `@Transactional(readOnly = true)` on reads.
 - **Repositories:** derived queries first. Use `@EntityGraph` to avoid N+1 queries on list endpoints.
+- **Not-found lookups** use the repository's `getOrThrow(...)` default method (one place per entity for its `*_NOT_FOUND` code), never a copied `findById(...).orElseThrow(...)`.
+- **"Today"** is always `Dates.today()` (India time), never `LocalDate.now()`.
 - **No unnecessary classes or DTOs.** **(owner rule)**
   - DTOs are Java `record`s with a static `from(entity)` mapper.
   - Add a DTO only when the API shape differs from what exists. Reuse existing ones (e.g. `ProjectResponse`).
   - No mapper frameworks, no interfaces with a single implementation, no empty layers.
 - **No code duplication.** **(owner rule)**
-  - Shared helpers go in `common` (`PhoneNumbers`, `Text`, `Codes`). Shared test helpers go in `ApiTestSupport`.
+  - Shared helpers go in `common` (`PhoneNumbers`, `Text`, `Codes`, `Dates`). Shared test helpers go in `ApiTestSupport`.
   - Before adding a private helper, check that it doesn't already exist elsewhere.
 - **Entities protect their state.** Expose intent methods (`remove()`, `reactivate()`, `mergeItems()`, `nameIfMissing()`), not bare setters.
 - **Readable over clever.** Short methods, clear names, early returns.
