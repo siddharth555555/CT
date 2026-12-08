@@ -19,11 +19,11 @@ public final class PhoneNumbers {
     /**
      * Accepts 9876543210, 09876543210, 919876543210 or +91 98765-43210 and returns +919876543210.
      *
-     * @throws ApiException 400 if it is not a valid Indian mobile number
+     * @throws ApiException {@link ErrorCode#INVALID_PHONE} if it is not a valid Indian mobile number
      */
     public static String normalize(String raw) {
         if (raw == null) {
-            throw ApiException.badRequest("phone is required");
+            throw new ApiException(ErrorCode.INVALID_PHONE);
         }
         String digits = raw.replaceAll("[^0-9]", "");
         if (digits.length() == 12 && digits.startsWith("91")) {
@@ -32,7 +32,7 @@ public final class PhoneNumbers {
             digits = digits.substring(1);
         }
         if (!INDIAN_MOBILE.matcher(digits).matches()) {
-            throw ApiException.badRequest("phone must be a valid 10-digit Indian mobile number");
+            throw new ApiException(ErrorCode.INVALID_PHONE);
         }
         return "+91" + digits;
     }

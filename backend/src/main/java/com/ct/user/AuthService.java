@@ -1,6 +1,7 @@
 package com.ct.user;
 
 import com.ct.common.ApiException;
+import com.ct.common.ErrorCode;
 import com.ct.common.PhoneNumbers;
 import com.ct.config.ConfigService;
 import com.ct.security.JwtService;
@@ -38,7 +39,7 @@ public class AuthService {
     public LoginResponse login(LoginRequest request) {
         String phone = PhoneNumbers.normalize(request.phone());
         if (!otpMatches(request.otp())) {
-            throw ApiException.unauthorized("Invalid OTP");
+            throw new ApiException(ErrorCode.INVALID_OTP);
         }
 
         String name = trimToNull(request.name());
@@ -65,7 +66,7 @@ public class AuthService {
 
     private AppUser findUser(Long userId) {
         return users.findById(userId)
-                .orElseThrow(() -> ApiException.unauthorized("User no longer exists"));
+                .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
     }
 
     /** Constant-time comparison, so response timing doesn't reveal how much of the OTP matched. */

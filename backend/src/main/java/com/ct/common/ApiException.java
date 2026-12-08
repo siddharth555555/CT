@@ -1,36 +1,21 @@
 package com.ct.common;
 
-import org.springframework.http.HttpStatus;
-
 /**
- * An error with an HTTP status, turned into a problem+json response by {@link GlobalExceptionHandler}.
+ * A business error with a known {@link ErrorCode}. Throw it from services; {@link GlobalExceptionHandler}
+ * turns it into the matching HTTP response.
+ *
+ * <pre>{@code throw new ApiException(ErrorCode.PROJECT_NOT_FOUND);}</pre>
  */
 public class ApiException extends RuntimeException {
 
-    private final HttpStatus status;
+    private final ErrorCode errorCode;
 
-    public ApiException(HttpStatus status, String message) {
-        super(message);
-        this.status = status;
+    public ApiException(ErrorCode errorCode) {
+        super(errorCode.message());
+        this.errorCode = errorCode;
     }
 
-    public HttpStatus getStatus() {
-        return status;
-    }
-
-    public static ApiException notFound(String message) {
-        return new ApiException(HttpStatus.NOT_FOUND, message);
-    }
-
-    public static ApiException badRequest(String message) {
-        return new ApiException(HttpStatus.BAD_REQUEST, message);
-    }
-
-    public static ApiException conflict(String message) {
-        return new ApiException(HttpStatus.CONFLICT, message);
-    }
-
-    public static ApiException unauthorized(String message) {
-        return new ApiException(HttpStatus.UNAUTHORIZED, message);
+    public ErrorCode getErrorCode() {
+        return errorCode;
     }
 }

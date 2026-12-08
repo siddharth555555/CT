@@ -1,6 +1,7 @@
 package com.ct.rbac;
 
 import com.ct.common.ApiException;
+import com.ct.common.ErrorCode;
 import com.ct.config.ConfigService;
 import com.ct.project.ProjectMember;
 import com.ct.project.ProjectMemberRepository;
@@ -36,7 +37,7 @@ public class ProjectAccess {
         Permission required = Permission.valueOf(permission);
         ProjectMember membership = members
                 .findByProjectIdAndUserIdAndRemovedAtIsNull(projectId, CurrentUser.id())
-                .orElseThrow(() -> ApiException.notFound("Project not found"));
+                .orElseThrow(() -> new ApiException(ErrorCode.PROJECT_NOT_FOUND));
         return configService.permissionsFor(membership.getRole()).contains(required);
     }
 }

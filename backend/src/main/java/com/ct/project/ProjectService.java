@@ -1,6 +1,7 @@
 package com.ct.project;
 
 import com.ct.common.ApiException;
+import com.ct.common.ErrorCode;
 import com.ct.common.PhoneNumbers;
 import com.ct.project.dto.AddMemberRequest;
 import com.ct.project.dto.MemberResponse;
@@ -34,7 +35,7 @@ public class ProjectService {
     @Transactional
     public ProjectResponse create(Long creatorId, String name) {
         AppUser creator = users.findById(creatorId)
-                .orElseThrow(() -> ApiException.unauthorized("User no longer exists"));
+                .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
         Project project = projects.save(new Project(name.trim()));
         return ProjectResponse.from(members.save(new ProjectMember(project, creator, Role.OWNER)));
     }
@@ -63,14 +64,14 @@ public class ProjectService {
     public MemberResponse addMember(Long projectId, AddMemberRequest request) {
         String phone = PhoneNumbers.normalize(request.phone());
         Project project = projects.findById(projectId)
-                .orElseThrow(() -> ApiException.notFound("Project not found"));
+                .orElseThrow(() -> new ApiException(ErrorCode.PROJECT_NOT_FOUND));
         AppUser user = users.findByPhone(phone)
                 .orElseGet(() -> users.save(new AppUser(phone, trimToNull(request.name()))));
 
         ProjectMember member = members.findByProjectIdAndUserId(projectId, user.getId())
                 .map(existing -> {
                     if (existing.isActive()) {
-                        throw ApiException.conflict("This person is already a member of the project");
+                        throw new ApiException(ErrorCode.ALREADY_MEMBER);
                     }
                     existing.reactivate(request.role());
                     return existing;
@@ -87,10 +88,10 @@ public class ProjectService {
     public void removeMember(Long projectId, Long memberId) {
         ProjectMember member = members.findByIdAndProjectId(memberId, projectId)
                 .filter(ProjectMember::isActive)
-                .orElseThrow(() -> ApiException.notFound("Member not found"));
+                .orElseThrow(() -> new ApiException(ErrorCode.MEMBER_NOT_FOUND));
         if (member.getRole() == Role.OWNER
                 && members.countByProjectIdAndRoleAndRemovedAtIsNull(projectId, Role.OWNER) <= 1) {
-            throw ApiException.conflict("A project must keep at least one owner");
+            throw new ApiException(ErrorCode.LAST_OWNER);
         }
         member.remove();
     }

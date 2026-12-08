@@ -1,5 +1,6 @@
 package com.ct;
 
+import com.ct.common.ErrorCode;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -9,6 +10,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.ResultMatcher;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -50,19 +52,24 @@ class AuthAndAccessIntegrationTest {
     void wrongOtpIsRejected() throws Exception {
         mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginJson("9800000002", "000000", null)))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(code("INVALID_OTP"));
     }
 
     @Test
     void invalidPhoneIsRejected() throws Exception {
         mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginJson("12345", DUMMY_OTP, null)))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(code("INVALID_PHONE"));
     }
 
     @Test
     void meRequiresToken() throws Exception {
-        mvc.perform(get("/me")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(code("UNAUTHENTICATED"))
+                .andExpect(jsonPath("$.instance").value("/me"));
 
         String token = login("9800000003");
         mvc.perform(get("/me").header("Authorization", bearer(token)))
@@ -77,7 +84,8 @@ class AuthAndAccessIntegrationTest {
         mvc.perform(post("/auth/logout-all").header("Authorization", bearer(token)))
                 .andExpect(status().isNoContent());
         mvc.perform(get("/me").header("Authorization", bearer(token)))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(code("INVALID_TOKEN"));
 
         String fresh = login("9800000004");
         mvc.perform(get("/me").header("Authorization", bearer(fresh)))
@@ -114,7 +122,8 @@ class AuthAndAccessIntegrationTest {
                         .header("Authorization", bearer(owner))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"phone\":\"9822222222\",\"role\":\"DEALER\"}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(code("ALREADY_MEMBER"));
 
         // Contractor sees the project and its members
         mvc.perform(get("/projects").header("Authorization", bearer(contractor)))
@@ -129,11 +138,13 @@ class AuthAndAccessIntegrationTest {
                         .header("Authorization", bearer(contractor))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"phone\":\"9844444444\",\"role\":\"DEALER\"}"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(code("ACCESS_DENIED"));
 
         // Non-member gets 404, not 403
         mvc.perform(get("/projects/{id}/members", projectId).header("Authorization", bearer(stranger)))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isNotFound())
+                .andExpect(code("PROJECT_NOT_FOUND"));
 
         // The only owner cannot remove themselves
         String ownerMembers = mvc.perform(get("/projects/{id}/members", projectId)
@@ -143,7 +154,8 @@ class AuthAndAccessIntegrationTest {
         long ownerMemberId = ((Number) JsonPath.read(ownerMembers, "$[0].memberId")).longValue();
         mvc.perform(delete("/projects/{id}/members/{memberId}", projectId, ownerMemberId)
                         .header("Authorization", bearer(owner)))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(code("LAST_OWNER"));
 
         // Owner removes the contractor, who then loses access
         mvc.perform(delete("/projects/{id}/members/{memberId}", projectId, contractorMemberId)
@@ -167,7 +179,9 @@ class AuthAndAccessIntegrationTest {
         mvc.perform(post("/projects").header("Authorization", bearer(owner))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"\"}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(code("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors[0]").value("name must not be blank"));
     }
 
     // ---------- validation ----------
@@ -177,7 +191,8 @@ class AuthAndAccessIntegrationTest {
         mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginJson("9800000005", "12ab", null)))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.detail").value("otp must be 4 to 8 digits"));
+                .andExpect(code("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors[0]").value("otp must be 4 to 8 digits"));
     }
 
     @Test
@@ -190,11 +205,18 @@ class AuthAndAccessIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"phone\":\"9888888888\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.detail").value("role must not be null"));
+                .andExpect(code("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors[0]").value("role must not be null"));
 
         mvc.perform(get("/projects/{id}/members", 0).header("Authorization", bearer(owner)))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.detail").value("projectId must be greater than 0"));
+                .andExpect(code("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors[0]").value("projectId must be greater than 0"));
+
+        mvc.perform(get("/projects/{id}/members", "abc").header("Authorization", bearer(owner)))
+                .andExpect(status().isBadRequest())
+                .andExpect(code("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors[0]").value("projectId has an invalid value"));
     }
 
     // ---------- config is read live from the table ----------
@@ -212,6 +234,39 @@ class AuthAndAccessIntegrationTest {
         } finally {
             jdbc.update("UPDATE app_config SET config_value = '123456' WHERE config_key = 'auth.dummy-otp'");
         }
+    }
+
+    // ---------- error responses for framework-level errors ----------
+
+    @Test
+    void malformedJsonGivesMalformedRequest() throws Exception {
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON).content("{not json"))
+                .andExpect(status().isBadRequest())
+                .andExpect(code("MALFORMED_REQUEST"))
+                .andExpect(jsonPath("$.detail").value(ErrorCode.MALFORMED_REQUEST.message()));
+    }
+
+    @Test
+    void wrongMethodAndUnknownEndpointUseErrorCodes() throws Exception {
+        mvc.perform(get("/auth/login"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(code("METHOD_NOT_ALLOWED"));
+
+        mvc.perform(post("/auth/login").contentType(MediaType.TEXT_PLAIN).content("hello"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(code("UNSUPPORTED_MEDIA_TYPE"));
+
+        String token = login("9800000006");
+        mvc.perform(get("/no-such-endpoint").header("Authorization", bearer(token)))
+                .andExpect(status().isNotFound())
+                .andExpect(code("ENDPOINT_NOT_FOUND"));
+    }
+
+    @Test
+    void garbageTokenGivesInvalidToken() throws Exception {
+        mvc.perform(get("/me").header("Authorization", "Bearer not-a-real-token"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(code("INVALID_TOKEN"));
     }
 
     // ---------- helpers ----------
@@ -237,6 +292,10 @@ class AuthAndAccessIntegrationTest {
         return name == null
                 ? "{\"phone\":\"" + phone + "\",\"otp\":\"" + otp + "\"}"
                 : "{\"phone\":\"" + phone + "\",\"otp\":\"" + otp + "\",\"name\":\"" + name + "\"}";
+    }
+
+    private static ResultMatcher code(String errorCode) {
+        return jsonPath("$.code").value(errorCode);
     }
 
     private static String bearer(String token) {

@@ -44,6 +44,23 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 
 Non-members get `404` for a project; members without the permission get `403`.
 
+### Errors
+
+Every error uses one shape, with codes, statuses and messages defined only in `common/ErrorCode.java`:
+
+```json
+{
+  "status": 400,
+  "title": "Bad Request",
+  "detail": "Some fields are missing or invalid",
+  "instance": "/auth/login",
+  "code": "VALIDATION_FAILED",
+  "errors": ["otp must be 4 to 8 digits"]
+}
+```
+
+Clients should branch on `code`, not on the message. `errors` appears only for validation failures. Security errors (401/403) use the same format and codes.
+
 ### Data model
 
 Four tables, all extending `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`):
@@ -65,7 +82,7 @@ Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_
 
 | Package | Contents |
 | --- | --- |
-| `common` | `BaseEntity`, auditing, error handling, phone normalisation |
+| `common` | `BaseEntity`, auditing, `ErrorCode` + error handling, phone normalisation |
 | `config` | `app_config` entity and `ConfigService` |
 | `security` | JWT issue/verify, security filter chain, current user |
 | `rbac` | `Role`, `Permission`, `ProjectAccess` (the `@access.can` check) |

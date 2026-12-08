@@ -1,0 +1,62 @@
+package com.ct.common;
+
+import org.springframework.http.HttpStatus;
+
+/**
+ * Every error the API can return, in one place: a stable code for clients, its HTTP status and the
+ * message shown to the user. Responses carry the code as {@code "code"}, so clients branch on the
+ * code, never on message text.
+ *
+ * <p>To add an error, add a constant here and throw {@code new ApiException(ErrorCode.X)}.
+ */
+public enum ErrorCode {
+
+    // 400 Bad Request
+    VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "Some fields are missing or invalid"),
+    MALFORMED_REQUEST(HttpStatus.BAD_REQUEST, "Request body is missing or is not valid JSON"),
+    INVALID_PHONE(HttpStatus.BAD_REQUEST, "phone must be a valid 10-digit Indian mobile number"),
+    BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
+
+    // 401 Unauthorized
+    UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "Login required"),
+    INVALID_TOKEN(HttpStatus.UNAUTHORIZED, "Login token is invalid, expired or revoked; please log in again"),
+    INVALID_OTP(HttpStatus.UNAUTHORIZED, "Invalid OTP"),
+    USER_NOT_FOUND(HttpStatus.UNAUTHORIZED, "This account no longer exists"),
+
+    // 403 Forbidden
+    ACCESS_DENIED(HttpStatus.FORBIDDEN, "You don't have permission to do this"),
+
+    // 404 Not Found
+    ENDPOINT_NOT_FOUND(HttpStatus.NOT_FOUND, "No such endpoint"),
+    PROJECT_NOT_FOUND(HttpStatus.NOT_FOUND, "Project not found"),
+    MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "Member not found"),
+
+    // 405 / 415
+    METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "This HTTP method is not supported here"),
+    UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Content type not supported; send application/json"),
+
+    // 409 Conflict
+    ALREADY_MEMBER(HttpStatus.CONFLICT, "This person is already a member of the project"),
+    LAST_OWNER(HttpStatus.CONFLICT, "A project must keep at least one owner"),
+    DATA_CONFLICT(HttpStatus.CONFLICT, "This conflicts with existing data"),
+    CONCURRENT_UPDATE(HttpStatus.CONFLICT, "This was changed by someone else; reload and try again"),
+
+    // 500
+    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Something went wrong; please try again");
+
+    private final HttpStatus status;
+    private final String message;
+
+    ErrorCode(HttpStatus status, String message) {
+        this.status = status;
+        this.message = message;
+    }
+
+    public HttpStatus status() {
+        return status;
+    }
+
+    public String message() {
+        return message;
+    }
+}

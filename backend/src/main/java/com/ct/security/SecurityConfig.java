@@ -3,6 +3,7 @@ package com.ct.security;
 import com.ct.config.ConfigService;
 import com.ct.user.AppUserRepository;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
@@ -13,8 +14,11 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
 import java.util.List;
 
@@ -36,10 +40,19 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    ConfigService configService,
                                                    JwtService jwtService,
-                                                   AppUserRepository users) throws Exception {
+                                                   AppUserRepository users,
+                                                   @Qualifier("handlerExceptionResolver")
+                                                   HandlerExceptionResolver exceptionResolver) throws Exception {
         RequestMatcher publicPaths = request -> configService.isPublicPath(pathOf(request));
         // Spring forwards unhandled errors to /error; keep it open so the real status is returned.
         RequestMatcher errorPage = request -> "/error".equals(pathOf(request));
+
+        // Hand 401/403 raised inside the security filters to GlobalExceptionHandler,
+        // so they get the same ErrorCode-based response as every other error.
+        AuthenticationEntryPoint unauthenticated =
+                (request, response, ex) -> exceptionResolver.resolveException(request, response, null, ex);
+        AccessDeniedHandler forbidden =
+                (request, response, ex) -> exceptionResolver.resolveException(request, response, null, ex);
 
         http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -49,7 +62,12 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(publicPaths, errorPage).permitAll()
                         .anyRequest().authenticated())
+                .exceptionHandling(errors -> errors
+                        .authenticationEntryPoint(unauthenticated)
+                        .accessDeniedHandler(forbidden))
                 .oauth2ResourceServer(oauth -> oauth
+                        .authenticationEntryPoint(unauthenticated)
+                        .accessDeniedHandler(forbidden)
                         .jwt(jwt -> jwt
                                 .decoder(jwtService.decoder())
                                 .jwtAuthenticationConverter(tokenVersionCheck(users))));

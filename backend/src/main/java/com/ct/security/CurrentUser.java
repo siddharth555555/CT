@@ -1,6 +1,7 @@
 package com.ct.security;
 
 import com.ct.common.ApiException;
+import com.ct.common.ErrorCode;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -26,6 +27,6 @@ public final class CurrentUser {
 
     /** The user id; 401 if there is no logged-in user. */
     public static Long id() {
-        return idIfPresent().orElseThrow(() -> ApiException.unauthorized("Not logged in"));
+        return idIfPresent().orElseThrow(() -> new ApiException(ErrorCode.UNAUTHENTICATED));
     }
 }
