@@ -19,6 +19,7 @@ class ConfigServiceTest {
         rows.put("auth.token-ttl-days", "7");
         rows.put("auth.public-paths", "/health, /auth/login");
         rows.put("supply.items", "CEMENT, SAND");
+        rows.put("project.attributes", "CITY, PLOT_SIZE");
         for (Role role : Role.values()) {
             rows.put("rbac.role." + role, "VIEW_PROJECT");
         }

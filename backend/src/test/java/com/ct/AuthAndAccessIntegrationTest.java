@@ -172,7 +172,7 @@ class AuthAndAccessIntegrationTest extends ApiTestSupport {
         String owner = login("9855555555");
         mvc.perform(post("/projects").header("Authorization", bearer(owner))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"\"}"))
+                        .content("{\"name\":\"\",\"projectType\":\"NEW_BUILD\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(code("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.errors[0]").value("name must not be blank"));

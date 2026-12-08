@@ -38,7 +38,7 @@ abstract class ApiTestSupport {
     protected long createProject(String token, String name) throws Exception {
         String body = mvc.perform(post("/projects").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"" + name + "\"}"))
+                        .content("{\"name\":\"" + name + "\",\"projectType\":\"NEW_BUILD\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.myRole").value("OWNER"))
                 .andReturn().getResponse().getContentAsString();

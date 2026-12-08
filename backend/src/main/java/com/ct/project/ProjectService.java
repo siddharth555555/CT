@@ -1,11 +1,15 @@
 package com.ct.project;
 
 import com.ct.common.ApiException;
+import com.ct.common.Codes;
 import com.ct.common.ErrorCode;
 import com.ct.common.PhoneNumbers;
 import com.ct.common.Text;
 import com.ct.project.dto.AddMemberRequest;
+import com.ct.config.ConfigService;
 import com.ct.project.dto.MemberResponse;
+import com.ct.project.dto.ProjectDetailResponse;
+import com.ct.project.dto.ProjectRequest;
 import com.ct.project.dto.ProjectResponse;
 import com.ct.rbac.Role;
 import com.ct.supplier.ProjectSupplierRepository;
@@ -15,7 +19,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -30,22 +36,45 @@ public class ProjectService {
     private final ProjectMemberRepository members;
     private final AppUserRepository users;
     private final ProjectSupplierRepository suppliers;
+    private final ConfigService configService;
 
     public ProjectService(ProjectRepository projects, ProjectMemberRepository members, AppUserRepository users,
-                          ProjectSupplierRepository suppliers) {
+                          ProjectSupplierRepository suppliers, ConfigService configService) {
         this.projects = projects;
         this.members = members;
         this.users = users;
         this.suppliers = suppliers;
+        this.configService = configService;
     }
 
-    /** Creates a project; the creator becomes its OWNER. */
+    /** Creates a project with its details; the creator becomes its OWNER. */
     @Transactional
-    public ProjectResponse create(Long creatorId, String name) {
+    public ProjectDetailResponse create(Long creatorId, ProjectRequest request) {
         AppUser creator = users.findById(creatorId)
                 .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
-        Project project = projects.save(new Project(name.trim()));
-        return ProjectResponse.from(members.save(new ProjectMember(project, creator, Role.OWNER)));
+        Project project = new Project(request.name().trim(), request.projectType());
+        applyDetails(project, request);
+        projects.save(project);
+        members.save(new ProjectMember(project, creator, Role.OWNER));
+        // Write now so createdAt is filled in the response.
+        projects.flush();
+        return ProjectDetailResponse.from(project, Role.OWNER);
+    }
+
+    /** Full details of one project, with the caller's role on it. */
+    @Transactional(readOnly = true)
+    public ProjectDetailResponse details(Long projectId, Long userId) {
+        Project project = findProject(projectId);
+        return ProjectDetailResponse.from(project, roleOf(projectId, userId));
+    }
+
+    /** Replaces a project's details (name, type, budget, dates, attributes...). */
+    @Transactional
+    public ProjectDetailResponse updateDetails(Long projectId, Long userId, ProjectRequest request) {
+        Project project = findProject(projectId);
+        applyDetails(project, request);
+        projects.flush();
+        return ProjectDetailResponse.from(project, roleOf(projectId, userId));
     }
 
     /**
@@ -85,8 +114,7 @@ public class ProjectService {
             throw new ApiException(ErrorCode.INVALID_ROLE);
         }
         String phone = PhoneNumbers.normalize(request.phone());
-        Project project = projects.findById(projectId)
-                .orElseThrow(() -> new ApiException(ErrorCode.PROJECT_NOT_FOUND));
+        Project project = findProject(projectId);
         AppUser user = users.findByPhone(phone)
                 .orElseGet(() -> users.save(new AppUser(phone, Text.trimToNull(request.name()))));
 
@@ -103,6 +131,42 @@ public class ProjectService {
         // Write now so createdAt/version are filled in the response.
         members.flush();
         return MemberResponse.from(member);
+    }
+
+    /**
+     * Validates and copies the request onto the project: end date not before start date, attribute
+     * names upper-cased and allowed by config key project.attributes, blank attribute values dropped.
+     */
+    private void applyDetails(Project project, ProjectRequest request) {
+        if (request.startDate() != null && request.targetEndDate() != null
+                && request.targetEndDate().isBefore(request.startDate())) {
+            throw new ApiException(ErrorCode.INVALID_DATE_RANGE);
+        }
+        Map<String, String> attributes = new HashMap<>();
+        if (request.attributes() != null) {
+            var allowed = configService.projectAttributes();
+            request.attributes().forEach((key, value) -> {
+                String code = Codes.require(key, allowed, ErrorCode.INVALID_PROJECT_ATTRIBUTE);
+                String trimmed = Text.trimToNull(value);
+                if (trimmed != null) {
+                    attributes.put(code, trimmed);
+                }
+            });
+        }
+        project.updateDetails(request.name().trim(), request.projectType(), request.contractType(),
+                request.budget(), request.status(), request.startDate(), request.targetEndDate(), attributes);
+    }
+
+    private Project findProject(Long projectId) {
+        return projects.findById(projectId)
+                .orElseThrow(() -> new ApiException(ErrorCode.PROJECT_NOT_FOUND));
+    }
+
+    /** The caller's member role; SUPPLIER if they reached here as a linked supplier. */
+    private Role roleOf(Long projectId, Long userId) {
+        return members.findByProjectIdAndUserIdAndRemovedAtIsNull(projectId, userId)
+                .map(ProjectMember::getRole)
+                .orElse(Role.SUPPLIER);
     }
 
     /** Removes a member but keeps their row and history. A project always keeps at least one owner. */

@@ -1,6 +1,7 @@
 package com.ct.supplier;
 
 import com.ct.common.ApiException;
+import com.ct.common.Codes;
 import com.ct.common.ErrorCode;
 import com.ct.common.PhoneNumbers;
 import com.ct.common.Text;
@@ -16,7 +17,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -121,13 +121,7 @@ public class SupplierService {
     private Set<String> validItems(List<String> requested) {
         Set<String> allowed = configService.supplyItems();
         Set<String> items = new TreeSet<>();
-        for (String item : requested) {
-            String code = item.trim().toUpperCase(Locale.ROOT);
-            if (!allowed.contains(code)) {
-                throw new ApiException(ErrorCode.INVALID_SUPPLY_ITEM);
-            }
-            items.add(code);
-        }
+        requested.forEach(item -> items.add(Codes.require(item, allowed, ErrorCode.INVALID_SUPPLY_ITEM)));
         return items;
     }
 }

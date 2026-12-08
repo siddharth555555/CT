@@ -1,8 +1,9 @@
 package com.ct.project;
 
 import com.ct.project.dto.AddMemberRequest;
-import com.ct.project.dto.CreateProjectRequest;
 import com.ct.project.dto.MemberResponse;
+import com.ct.project.dto.ProjectDetailResponse;
+import com.ct.project.dto.ProjectRequest;
 import com.ct.project.dto.ProjectResponse;
 import com.ct.security.CurrentUser;
 import jakarta.validation.Valid;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -37,14 +39,28 @@ public class ProjectController {
     /** Any logged-in user can create a project and becomes its owner. */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public ProjectResponse create(@Valid @RequestBody CreateProjectRequest request) {
-        return projectService.create(CurrentUser.id(), request.name());
+    public ProjectDetailResponse create(@Valid @RequestBody ProjectRequest request) {
+        return projectService.create(CurrentUser.id(), request);
     }
 
     /** The caller's projects, with their role on each. */
     @GetMapping
     public List<ProjectResponse> myProjects() {
         return projectService.listFor(CurrentUser.id());
+    }
+
+    @GetMapping("/{projectId}")
+    @PreAuthorize("@access.can(#projectId, 'VIEW_PROJECT')")
+    public ProjectDetailResponse details(@PathVariable @Positive Long projectId) {
+        return projectService.details(projectId, CurrentUser.id());
+    }
+
+    /** Replaces the project's details. Send the full set: omitted optional fields are cleared. */
+    @PutMapping("/{projectId}")
+    @PreAuthorize("@access.can(#projectId, 'EDIT_PROJECT')")
+    public ProjectDetailResponse updateDetails(@PathVariable @Positive Long projectId,
+                                               @Valid @RequestBody ProjectRequest request) {
+        return projectService.updateDetails(projectId, CurrentUser.id(), request);
     }
 
     @GetMapping("/{projectId}/members")

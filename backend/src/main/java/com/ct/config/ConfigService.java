@@ -31,9 +31,11 @@ public class ConfigService {
     static final String PUBLIC_PATHS = "auth.public-paths";
     static final String ROLE_PREFIX = "rbac.role.";
     static final String SUPPLY_ITEMS = "supply.items";
+    static final String PROJECT_ATTRIBUTES = "project.attributes";
 
-    /** Item codes look like CEMENT or TMT_STEEL. */
-    private static final String ITEM_CODE_REGEX = "[A-Z][A-Z0-9_]*";
+    /** Config rows that hold a list of codes, e.g. CEMENT or SOCIETY_NAME. */
+    private static final List<String> CODE_LISTS = List.of(SUPPLY_ITEMS, PROJECT_ATTRIBUTES);
+    private static final String CODE_REGEX = "[A-Z][A-Z0-9_]*";
 
     private static final Logger log = LoggerFactory.getLogger(ConfigService.class);
 
@@ -106,6 +108,11 @@ public class ConfigService {
         return Set.copyOf(splitList(required(SUPPLY_ITEMS)));
     }
 
+    /** Extra detail fields a project may have, e.g. CITY, PLOT_SIZE. */
+    public Set<String> projectAttributes() {
+        return Set.copyOf(splitList(required(PROJECT_ATTRIBUTES)));
+    }
+
     /**
      * Checks a full set of config rows and returns every problem found (empty if valid).
      */
@@ -132,13 +139,15 @@ public class ConfigService {
             }
         }
 
-        List<String> items = splitList(rows.get(SUPPLY_ITEMS));
-        if (items.isEmpty()) {
-            errors.add(SUPPLY_ITEMS + " is missing or empty");
-        }
-        for (String item : items) {
-            if (!item.matches(ITEM_CODE_REGEX)) {
-                errors.add(SUPPLY_ITEMS + " entry '" + item + "' must be UPPER_CASE letters, digits or _");
+        for (String key : CODE_LISTS) {
+            List<String> codes = splitList(rows.get(key));
+            if (codes.isEmpty()) {
+                errors.add(key + " is missing or empty");
+            }
+            for (String code : codes) {
+                if (!code.matches(CODE_REGEX)) {
+                    errors.add(key + " entry '" + code + "' must be UPPER_CASE letters, digits or _");
+                }
             }
         }
 

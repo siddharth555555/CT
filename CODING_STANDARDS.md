@@ -21,7 +21,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **No unnecessary tables.** Every new table must justify itself. Before adding one, ask: can an existing table, a column or a config row hold this? **(owner rule)**
 - **Separate tables only for a real one-to-many or many-to-many.** Example: `app_user` vs `project_member`, because one person has a different role per project.
 - **Common tracking fields.** Every entity extends `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`). Never redeclare these. **(owner rule)**
-  - The only exception is a pure value list owned by a parent, e.g. `project_supplier_item`. The parent's tracking fields cover it.
+  - The only exception is a pure value list owned by a parent, e.g. `project_supplier_item`, `project_attribute`. The parent's tracking fields cover it.
 - **Soft delete for relationships.** Membership-type rows (`project_member`, `project_supplier`) set `removed_at` and are never deleted, so history stays valid. Re-adding reactivates the row.
 - **Constraints in the DB:** unique keys, foreign keys and NOT NULL go in the migration, not just in code.
 - **Phones** are always stored normalized (`+91XXXXXXXXXX`) via `PhoneNumbers.normalize`.
@@ -76,7 +76,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
   - Add a DTO only when the API shape differs from what exists. Reuse existing ones (e.g. `ProjectResponse`).
   - No mapper frameworks, no interfaces with a single implementation, no empty layers.
 - **No code duplication.** **(owner rule)**
-  - Shared helpers go in `common` (`PhoneNumbers`, `Text`). Shared test helpers go in `ApiTestSupport`.
+  - Shared helpers go in `common` (`PhoneNumbers`, `Text`, `Codes`). Shared test helpers go in `ApiTestSupport`.
   - Before adding a private helper, check that it doesn't already exist elsewhere.
 - **Entities protect their state.** Expose intent methods (`remove()`, `reactivate()`, `mergeItems()`, `nameIfMissing()`), not bare setters.
 - **Readable over clever.** Short methods, clear names, early returns.

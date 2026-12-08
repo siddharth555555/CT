@@ -1,0 +1,31 @@
+package com.ct.project.dto;
+
+import com.ct.project.ContractType;
+import com.ct.project.Project;
+import com.ct.project.ProjectStatus;
+import com.ct.project.ProjectType;
+import com.ct.rbac.Role;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * A project's full details, for members with VIEW_PROJECT.
+ *
+ * @param myRole     the caller's role on this project
+ * @param attributes display-only details, sorted by name
+ */
+public record ProjectDetailResponse(Long id, String name, Role myRole, ProjectType projectType,
+                                    ContractType contractType, BigDecimal budget, ProjectStatus status,
+                                    LocalDate startDate, LocalDate targetEndDate, Map<String, String> attributes,
+                                    Instant createdAt) {
+
+    public static ProjectDetailResponse from(Project project, Role myRole) {
+        return new ProjectDetailResponse(project.getId(), project.getName(), myRole, project.getProjectType(),
+                project.getContractType(), project.getBudget(), project.getStatus(), project.getStartDate(),
+                project.getTargetEndDate(), new TreeMap<>(project.getAttributes()), project.getCreatedAt());
+    }
+}
