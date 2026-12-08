@@ -46,6 +46,18 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `GET /projects/{id}/suppliers` | Members with `VIEW_PROJECT` |
 | `POST /projects/{id}/suppliers`, `DELETE /projects/{id}/suppliers/{supplierId}` | Members with `MANAGE_SUPPLIERS` |
 | `GET /me/supplier` | A logged-in supplier: their projects (name only) and all items merged |
+| `POST /projects/{id}/start` | `START_PROJECT` (OWNER, ENGINEER, SUPERVISOR, CONTRACTOR): ACTIVE, start date, stages created |
+| `GET /projects/{id}/stages` / `PUT .../stages/{stageId}` | `VIEW_PROJECT` / `UPDATE_STAGE` |
+| `POST /projects/{id}/milestones` | `MANAGE_MILESTONES` (OWNER) |
+| `GET /projects/{id}/milestones` | `VIEW_PROJECT`; each shows amount, paid, balance |
+| `POST .../milestones/{id}/request` / `approve` / `reject` | `REQUEST_MILESTONE` (contractor) / `APPROVE_MILESTONE` (owner) |
+| `POST /projects/{id}/orders` / `.../cancel` | `PLACE_ORDER` (OWNER, CONTRACTOR) |
+| `GET /projects/{id}/orders[/{orderId}]` | `VIEW_ORDERS`; a supplier sees only their own orders |
+| `POST .../orders/{id}/accept` / `reject` | `RESPOND_ORDER` (supplier, or OWNER for a contact-only supplier) |
+| `POST .../orders/{id}/lines/{lineId}/delivery`, `PUT .../bill` | `RECORD_DELIVERY` |
+| `POST .../orders/{id}/lines/{lineId}/confirm` / `dispute` | `CONFIRM_DELIVERY` (OWNER, SUPERVISOR) |
+| `GET /projects/{id}/stock` | `VIEW_PROJECT`: ordered / delivered / confirmed per item |
+| `POST /projects/{id}/payments` / `GET` | `RECORD_PAYMENT` / `VIEW_PAYMENTS` (OWNER) |
 
 Non-members get `404` for a project; members without the permission get `403`.
 
@@ -72,18 +84,23 @@ Clients should branch on `code`, not on the message. `errors` appears only for v
 
 ### Data model
 
-Four tables, all extending `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`):
+All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`):
 
 - `app_user`: phone (unique), name, token_version
 - `project`: name, project_type, contract_type, budget, status, start_date, target_end_date; display-only details in `project_attribute` (keys from config `project.attributes`)
 - `project_member`: project, user, role, removed_at (one row per person per project)
 - `supplier`: phone, name, user (null until they log in); shared across projects
 - `project_supplier`: project, supplier, removed_at; items in `project_supplier_item`
+- `project_stage`: project, stage_code, seq, status, started_on, completed_on (created from `stages.<TYPE>` on start)
+- `milestone`: project, stage (optional), title, amount, status, requested/decided by + at
+- `purchase_order`: project, supplier, status, notes
+- `order_line`: item, unit, quantity, rate, delivered_qty, delivered_on, delivery_status, confirmed by/at, bill_no, bill_date
+- `payment`: project, order OR milestone, amount, paid_on, mode, kind (ADVANCE/PART/FINAL), reference, note
 - `app_config`: config_key, config_value, description
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by `V2`, `V3`, `V4` migrations). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`.
+Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V6`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `stages.NEW_BUILD`, `stages.RENOVATION`.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
 - Every row is validated at startup; the app won't start if any are wrong.
@@ -100,6 +117,10 @@ Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_
 | `user` | Users, login, `/me` (`dto/` for requests and responses) |
 | `project` | Projects and members (`dto/` for requests and responses) |
 | `supplier` | Suppliers and project linking |
+| `stage` | Project stages (stage tracker) |
+| `milestone` | Payment milestones |
+| `order` | Orders, lines (delivery + bill tracking), stock |
+| `payment` | Payment ledger and paid/balance summaries |
 
 ## Frontend
 
