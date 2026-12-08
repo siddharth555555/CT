@@ -75,7 +75,6 @@ Clients should branch on `code`, not on the message. `errors` appears only for v
 Four tables, all extending `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`):
 
 - `app_user`: phone (unique), name, token_version
-- `project`: name
 - `project`: name, project_type, contract_type, budget, status, start_date, target_end_date; display-only details in `project_attribute` (keys from config `project.attributes`)
 - `project_member`: project, user, role, removed_at (one row per person per project)
 - `supplier`: phone, name, user (null until they log in); shared across projects
@@ -84,7 +83,7 @@ Four tables, all extending `BaseEntity` (`id`, `created_at`, `updated_at`, `crea
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by `V2__seed_config.sql`, `V3__suppliers.sql`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`.
+Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by `V2`, `V3`, `V4` migrations). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
 - Every row is validated at startup; the app won't start if any are wrong.
