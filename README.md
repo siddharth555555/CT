@@ -19,6 +19,13 @@ mvn spring-boot:run   # run
 mvn verify            # build and test
 ```
 
+Health check (public, no authentication):
+
+```bash
+curl http://localhost:8080/health
+# {"status":"UP","service":"ct"}
+```
+
 ## Frontend
 
 Requires Node.js 22+.
@@ -37,4 +44,4 @@ GitHub Actions builds and tests both apps on every push to `main` and on pull re
 
 ## Status
 
-Step 1: backend and frontend starters only. Features get added step by step.
+Step 2: backend runs as a web server with a public `/health` endpoint; frontend is the Vite starter. Features get added step by step.
