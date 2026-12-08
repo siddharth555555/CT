@@ -1,0 +1,62 @@
+package com.ct.config;
+
+import com.ct.rbac.Role;
+import org.junit.jupiter.api.Test;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Startup validation of app_config rows.
+ */
+class ConfigServiceTest {
+
+    private static Map<String, String> validRows() {
+        Map<String, String> rows = new HashMap<>();
+        rows.put("auth.dummy-otp", "123456");
+        rows.put("auth.token-ttl-days", "7");
+        rows.put("auth.public-paths", "/health, /auth/login");
+        for (Role role : Role.values()) {
+            rows.put("rbac.role." + role, "VIEW_PROJECT");
+        }
+        return rows;
+    }
+
+    @Test
+    void validRowsHaveNoErrors() {
+        assertThat(ConfigService.validate(validRows())).isEmpty();
+    }
+
+    @Test
+    void reportsUnknownPermission() {
+        Map<String, String> rows = validRows();
+        rows.put("rbac.role.DEALER", "VIEW_PROJECT,FLY_TO_MOON");
+
+        assertThat(ConfigService.validate(rows))
+                .anyMatch(error -> error.contains("unknown permission 'FLY_TO_MOON'"));
+    }
+
+    @Test
+    void reportsUnknownAndMissingRoles() {
+        Map<String, String> rows = validRows();
+        rows.remove("rbac.role.VIEWER");
+        rows.put("rbac.role.PLUMBER", "VIEW_PROJECT");
+
+        assertThat(ConfigService.validate(rows))
+                .anyMatch(error -> error.contains("unknown role 'PLUMBER'"))
+                .anyMatch(error -> error.contains("rbac.role.VIEWER is missing"));
+    }
+
+    @Test
+    void reportsBadTokenTtlAndPublicPath() {
+        Map<String, String> rows = validRows();
+        rows.put("auth.token-ttl-days", "seven");
+        rows.put("auth.public-paths", "/health,auth/login");
+
+        assertThat(ConfigService.validate(rows))
+                .anyMatch(error -> error.contains("auth.token-ttl-days"))
+                .anyMatch(error -> error.contains("'auth/login' must start with /"));
+    }
+}

@@ -1,20 +1,21 @@
 package com.ct.user;
 
 import com.ct.security.CurrentUser;
+import com.ct.user.dto.LoginRequest;
+import com.ct.user.dto.LoginResponse;
+import com.ct.user.dto.UserResponse;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Instant;
-
+/**
+ * Login and the logged-in user's own account.
+ */
 @RestController
-@RequestMapping("/auth")
 public class AuthController {
 
     private final AuthService authService;
@@ -23,25 +24,21 @@ public class AuthController {
         this.authService = authService;
     }
 
-    @PostMapping("/login")
+    /** Public. Phone + OTP in, token out. */
+    @PostMapping("/auth/login")
     public LoginResponse login(@Valid @RequestBody LoginRequest request) {
-        AuthService.LoginResult result = authService.login(request.phone(), request.otp(), request.name());
-        return new LoginResponse(result.token().token(), result.token().expiresAt(),
-                UserResponse.from(result.user()));
+        return authService.login(request);
     }
 
-    @PostMapping("/logout-all")
+    /** Invalidates every token this user has, on all devices. */
+    @PostMapping("/auth/logout-all")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logoutAll() {
         authService.logoutEverywhere(CurrentUser.id());
     }
 
-    public record LoginRequest(
-            @NotBlank String phone,
-            @NotBlank String otp,
-            @Size(max = 120) String name) {
-    }
-
-    public record LoginResponse(String token, Instant expiresAt, UserResponse user) {
+    @GetMapping("/me")
+    public UserResponse me() {
+        return authService.profile(CurrentUser.id());
     }
 }

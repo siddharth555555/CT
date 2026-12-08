@@ -41,7 +41,6 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `POST /projects`, `GET /projects` | Any logged-in user (creator becomes OWNER) |
 | `GET /projects/{id}/members` | Members with `VIEW_PROJECT` |
 | `POST /projects/{id}/members`, `DELETE /projects/{id}/members/{memberId}` | Members with `MANAGE_MEMBERS` |
-| `POST /admin/config/reload` | Platform admins |
 
 Non-members get `404` for a project; members without the permission get `403`.
 
@@ -49,7 +48,7 @@ Non-members get `404` for a project; members without the permission get `403`.
 
 Four tables, all extending `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`):
 
-- `app_user`: phone (unique), name, is_admin, token_version
+- `app_user`: phone (unique), name, token_version
 - `project`: name
 - `project_member`: project, user, role, removed_at (one row per person per project)
 - `app_config`: config_key, config_value, description
@@ -58,9 +57,20 @@ Four tables, all extending `BaseEntity` (`id`, `created_at`, `updated_at`, `crea
 
 Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by `V2__seed_config.sql`). List values are comma-separated, e.g. `rbac.role.DEALER = VIEW_PROJECT,RECORD_DELIVERY`.
 
-- Invalid config stops the app at startup.
-- After editing rows, an admin calls `POST /admin/config/reload`; invalid changes are rejected and the old config is kept.
-- To make someone an admin: `UPDATE app_user SET is_admin = true WHERE phone = '+919876543210';`
+- Nothing is cached: values are read from the table on every use, so edits apply immediately.
+- Every row is validated at startup; the app won't start if any are wrong.
+- If a row is broken while running, unknown permissions grant nothing.
+
+### Code layout
+
+| Package | Contents |
+| --- | --- |
+| `common` | `BaseEntity`, auditing, error handling, phone normalisation |
+| `config` | `app_config` entity and `ConfigService` |
+| `security` | JWT issue/verify, security filter chain, current user |
+| `rbac` | `Role`, `Permission`, `ProjectAccess` (the `@access.can` check) |
+| `user` | Users, login, `/me` (`dto/` for requests and responses) |
+| `project` | Projects and members (`dto/` for requests and responses) |
 
 ## Frontend
 

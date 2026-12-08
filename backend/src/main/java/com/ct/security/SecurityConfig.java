@@ -1,19 +1,32 @@
 package com.ct.security;
 
 import com.ct.config.ConfigService;
+import com.ct.user.AppUserRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
+import java.util.List;
+
 /**
- * Stateless JWT security. Which paths are public is read from app_config on every request,
- * so a config reload takes effect without a restart.
+ * Stateless bearer-token security.
+ *
+ * <ul>
+ *   <li>Public paths come from {@code app_config} (auth.public-paths), checked on every request.</li>
+ *   <li>Every other request needs a valid token whose version still matches the user's
+ *       (so "logout everywhere" takes effect immediately).</li>
+ *   <li>Project-level permissions are checked per endpoint with {@code @PreAuthorize}.</li>
+ * </ul>
  */
 @Configuration
 @EnableMethodSecurity
@@ -23,8 +36,9 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    ConfigService configService,
                                                    JwtService jwtService,
-                                                   TokenVersionJwtConverter converter) throws Exception {
+                                                   AppUserRepository users) throws Exception {
         RequestMatcher publicPaths = request -> configService.isPublicPath(pathOf(request));
+        // Spring forwards unhandled errors to /error; keep it open so the real status is returned.
         RequestMatcher errorPage = request -> "/error".equals(pathOf(request));
 
         http
@@ -38,13 +52,34 @@ public class SecurityConfig {
                 .oauth2ResourceServer(oauth -> oauth
                         .jwt(jwt -> jwt
                                 .decoder(jwtService.decoder())
-                                .jwtAuthenticationConverter(converter)));
+                                .jwtAuthenticationConverter(tokenVersionCheck(users))));
         return http.build();
     }
 
+    /**
+     * Accepts a verified token only if its user still exists and its version matches the user's
+     * current token version; otherwise the request gets 401.
+     */
+    private static Converter<Jwt, JwtAuthenticationToken> tokenVersionCheck(AppUserRepository users) {
+        return jwt -> {
+            long userId;
+            try {
+                userId = Long.parseLong(jwt.getSubject());
+            } catch (NumberFormatException e) {
+                throw new InvalidBearerTokenException("Invalid token subject");
+            }
+            int currentVersion = users.findById(userId)
+                    .orElseThrow(() -> new InvalidBearerTokenException("User no longer exists"))
+                    .getTokenVersion();
+            Object tokenVersion = jwt.getClaim(JwtService.VERSION_CLAIM);
+            if (!(tokenVersion instanceof Number version) || version.intValue() != currentVersion) {
+                throw new InvalidBearerTokenException("Token has been revoked");
+            }
+            return new JwtAuthenticationToken(jwt, List.of(), jwt.getSubject());
+        };
+    }
+
     private static String pathOf(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        String contextPath = request.getContextPath();
-        return contextPath.isEmpty() ? uri : uri.substring(contextPath.length());
+        return request.getRequestURI().substring(request.getContextPath().length());
     }
 }

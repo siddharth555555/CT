@@ -4,13 +4,19 @@ import com.ct.common.ApiException;
 import com.ct.common.PhoneNumbers;
 import com.ct.config.ConfigService;
 import com.ct.security.JwtService;
-import com.ct.security.JwtService.IssuedToken;
+import com.ct.user.dto.LoginRequest;
+import com.ct.user.dto.LoginResponse;
+import com.ct.user.dto.UserResponse;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
+/**
+ * Login, logout-everywhere and the current user's profile.
+ */
 @Service
 public class AuthService {
 
@@ -25,47 +31,51 @@ public class AuthService {
     }
 
     /**
-     * Logs in with phone + OTP. Until a real OTP provider exists, the OTP is the fixed
-     * value in app_config (auth.dummy-otp). Creates the user on first login.
+     * Logs in with phone + OTP and returns a token. Creates the user on first login.
+     * Until a real OTP provider exists, the only accepted OTP is {@code auth.dummy-otp}.
      */
     @Transactional
-    public LoginResult login(String rawPhone, String otp, String name) {
-        String phone = PhoneNumbers.normalize(rawPhone);
-        if (!otpMatches(otp)) {
+    public LoginResponse login(LoginRequest request) {
+        String phone = PhoneNumbers.normalize(request.phone());
+        if (!otpMatches(request.otp())) {
             throw ApiException.unauthorized("Invalid OTP");
         }
+
+        String name = trimToNull(request.name());
         AppUser user = users.findByPhone(phone)
-                .orElseGet(() -> users.save(new AppUser(phone, blankToNull(name))));
-        if (user.getName() == null && blankToNull(name) != null) {
-            user.setName(name.trim());
+                .orElseGet(() -> users.save(new AppUser(phone, name)));
+        if (user.getName() == null && name != null) {
+            user.setName(name);
         }
-        users.flush();
-        return new LoginResult(user, jwtService.issue(user));
+
+        Jwt token = jwtService.issue(user);
+        return new LoginResponse(token.getTokenValue(), token.getExpiresAt(), UserResponse.from(user));
     }
 
-    /**
-     * Signs the user out on every device by invalidating all tokens issued so far.
-     */
+    /** Signs the user out on every device by invalidating all tokens issued so far. */
     @Transactional
     public void logoutEverywhere(Long userId) {
-        AppUser user = users.findById(userId)
-                .orElseThrow(() -> ApiException.unauthorized("User no longer exists"));
-        user.revokeAllTokens();
+        findUser(userId).revokeAllTokens();
     }
 
+    @Transactional(readOnly = true)
+    public UserResponse profile(Long userId) {
+        return UserResponse.from(findUser(userId));
+    }
+
+    private AppUser findUser(Long userId) {
+        return users.findById(userId)
+                .orElseThrow(() -> ApiException.unauthorized("User no longer exists"));
+    }
+
+    /** Constant-time comparison, so response timing doesn't reveal how much of the OTP matched. */
     private boolean otpMatches(String otp) {
-        if (otp == null) {
-            return false;
-        }
-        byte[] expected = configService.current().dummyOtp().getBytes(StandardCharsets.UTF_8);
+        byte[] expected = configService.dummyOtp().getBytes(StandardCharsets.UTF_8);
         byte[] actual = otp.trim().getBytes(StandardCharsets.UTF_8);
         return MessageDigest.isEqual(expected, actual);
     }
 
-    private static String blankToNull(String value) {
+    private static String trimToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
-    }
-
-    public record LoginResult(AppUser user, IssuedToken token) {
     }
 }

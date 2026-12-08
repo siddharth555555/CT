@@ -2,6 +2,9 @@ package com.ct.project;
 
 import com.ct.common.ApiException;
 import com.ct.common.PhoneNumbers;
+import com.ct.project.dto.AddMemberRequest;
+import com.ct.project.dto.MemberResponse;
+import com.ct.project.dto.ProjectResponse;
 import com.ct.rbac.Role;
 import com.ct.user.AppUser;
 import com.ct.user.AppUserRepository;
@@ -10,6 +13,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
+/**
+ * Projects and their members. Permission checks happen in the controller ({@code @PreAuthorize});
+ * this class enforces the business rules.
+ */
 @Service
 public class ProjectService {
 
@@ -25,54 +32,57 @@ public class ProjectService {
 
     /** Creates a project; the creator becomes its OWNER. */
     @Transactional
-    public ProjectDtos.ProjectResponse create(Long creatorId, String name) {
+    public ProjectResponse create(Long creatorId, String name) {
         AppUser creator = users.findById(creatorId)
                 .orElseThrow(() -> ApiException.unauthorized("User no longer exists"));
         Project project = projects.save(new Project(name.trim()));
-        members.save(new ProjectMember(project, creator, Role.OWNER));
-        return new ProjectDtos.ProjectResponse(project.getId(), project.getName(), Role.OWNER);
+        return ProjectResponse.from(members.save(new ProjectMember(project, creator, Role.OWNER)));
     }
 
-    /** Projects where the user is an active member, with their role on each. */
+    /** Projects where the user is an active member, oldest first. */
     @Transactional(readOnly = true)
-    public List<ProjectDtos.ProjectResponse> listFor(Long userId) {
+    public List<ProjectResponse> listFor(Long userId) {
         return members.findByUserIdAndRemovedAtIsNullOrderByIdAsc(userId).stream()
-                .map(m -> new ProjectDtos.ProjectResponse(m.getProject().getId(), m.getProject().getName(), m.getRole()))
+                .map(ProjectResponse::from)
                 .toList();
     }
 
+    /** Active members of a project, oldest first. */
     @Transactional(readOnly = true)
-    public List<ProjectDtos.MemberResponse> listMembers(Long projectId) {
+    public List<MemberResponse> listMembers(Long projectId) {
         return members.findByProjectIdAndRemovedAtIsNullOrderByIdAsc(projectId).stream()
-                .map(ProjectDtos.MemberResponse::from)
+                .map(MemberResponse::from)
                 .toList();
     }
 
     /**
-     * Adds someone by phone. Creates the user if the number is new; brings back a removed member.
+     * Adds a person by phone. Creates the user if the number is new.
+     * A previously removed member is brought back with the new role; an active one is a 409.
      */
     @Transactional
-    public ProjectDtos.MemberResponse addMember(Long projectId, String rawPhone, String name, Role role) {
-        String phone = PhoneNumbers.normalize(rawPhone);
+    public MemberResponse addMember(Long projectId, AddMemberRequest request) {
+        String phone = PhoneNumbers.normalize(request.phone());
         Project project = projects.findById(projectId)
                 .orElseThrow(() -> ApiException.notFound("Project not found"));
         AppUser user = users.findByPhone(phone)
-                .orElseGet(() -> users.save(new AppUser(phone, blankToNull(name))));
+                .orElseGet(() -> users.save(new AppUser(phone, trimToNull(request.name()))));
 
         ProjectMember member = members.findByProjectIdAndUserId(projectId, user.getId())
                 .map(existing -> {
                     if (existing.isActive()) {
                         throw ApiException.conflict("This person is already a member of the project");
                     }
-                    existing.reactivate(role);
+                    existing.reactivate(request.role());
                     return existing;
                 })
-                .orElseGet(() -> members.save(new ProjectMember(project, user, role)));
+                .orElseGet(() -> members.save(new ProjectMember(project, user, request.role())));
+
+        // Write now so createdAt/version are filled in the response.
         members.flush();
-        return ProjectDtos.MemberResponse.from(member);
+        return MemberResponse.from(member);
     }
 
-    /** Removes a member (keeps their history). The last owner cannot be removed. */
+    /** Removes a member but keeps their row and history. A project always keeps at least one owner. */
     @Transactional
     public void removeMember(Long projectId, Long memberId) {
         ProjectMember member = members.findByIdAndProjectId(memberId, projectId)
@@ -85,7 +95,7 @@ public class ProjectService {
         member.remove();
     }
 
-    private static String blankToNull(String value) {
+    private static String trimToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
     }
 }

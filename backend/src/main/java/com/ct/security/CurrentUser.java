@@ -8,13 +8,14 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import java.util.Optional;
 
 /**
- * Reads the logged-in user's id from the security context. The JWT subject is the app_user id.
+ * The logged-in user's id, read from the security context (the token's subject is the app_user id).
  */
 public final class CurrentUser {
 
     private CurrentUser() {
     }
 
+    /** The user id, or empty when the request has no token (e.g. during login). */
     public static Optional<Long> idIfPresent() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth instanceof JwtAuthenticationToken token) {
@@ -23,6 +24,7 @@ public final class CurrentUser {
         return Optional.empty();
     }
 
+    /** The user id; 401 if there is no logged-in user. */
     public static Long id() {
         return idIfPresent().orElseThrow(() -> ApiException.unauthorized("Not logged in"));
     }

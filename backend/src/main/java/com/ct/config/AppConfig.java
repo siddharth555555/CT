@@ -6,7 +6,8 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
 
 /**
- * One runtime setting. List values are comma-separated.
+ * One runtime setting, such as a role's permissions or the token lifetime.
+ * List values are comma-separated. Rows are seeded by Flyway and edited directly in the database.
  */
 @Entity
 @Table(name = "app_config")
@@ -22,12 +23,7 @@ public class AppConfig extends BaseEntity {
     private String description;
 
     protected AppConfig() {
-    }
-
-    public AppConfig(String configKey, String configValue, String description) {
-        this.configKey = configKey;
-        this.configValue = configValue;
-        this.description = description;
+        // for JPA
     }
 
     public String getConfigKey() {
@@ -36,10 +32,6 @@ public class AppConfig extends BaseEntity {
 
     public String getConfigValue() {
         return configValue;
-    }
-
-    public void setConfigValue(String configValue) {
-        this.configValue = configValue;
     }
 
     public String getDescription() {

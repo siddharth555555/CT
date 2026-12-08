@@ -1,5 +1,5 @@
 -- Runtime config. List values are comma-separated.
--- Edit rows, then call POST /admin/config/reload (no restart needed).
+-- Values are read on every use, so edits apply immediately (no restart).
 
 INSERT INTO app_config (config_key, config_value, description, created_at, updated_at) VALUES
 ('auth.dummy-otp',       '123456',              'Fixed OTP accepted at login until a real OTP provider is added', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),

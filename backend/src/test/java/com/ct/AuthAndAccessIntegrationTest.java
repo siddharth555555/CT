@@ -1,13 +1,12 @@
 package com.ct;
 
-import com.ct.user.AppUser;
-import com.ct.user.AppUserRepository;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -19,7 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * End-to-end checks of login, tokens, project roles and config-driven permissions,
+ * End-to-end checks of login, tokens, validation, project roles and config-driven permissions,
  * against an in-memory database built by the real Flyway migrations.
  * Each test uses its own phone numbers because the database is shared.
  */
@@ -33,7 +32,7 @@ class AuthAndAccessIntegrationTest {
     private MockMvc mvc;
 
     @Autowired
-    private AppUserRepository users;
+    private JdbcTemplate jdbc;
 
     // ---------- login and tokens ----------
 
@@ -171,22 +170,47 @@ class AuthAndAccessIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
-    // ---------- admin config reload ----------
+    // ---------- validation ----------
 
     @Test
-    void onlyAdminsCanReloadConfig() throws Exception {
-        String token = login("9866666666");
-        mvc.perform(post("/admin/config/reload").header("Authorization", bearer(token)))
-                .andExpect(status().isForbidden());
+    void otpMustBeDigits() throws Exception {
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("9800000005", "12ab", null)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("otp must be 4 to 8 digits"));
+    }
 
-        AppUser user = users.findByPhone("+919866666666").orElseThrow();
-        user.setAdmin(true);
-        users.save(user);
+    @Test
+    void addMemberRequiresRoleAndValidPath() throws Exception {
+        String owner = login("9877777777");
+        long projectId = createProject(owner, "Gupta house");
 
-        mvc.perform(post("/admin/config/reload").header("Authorization", bearer(token)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.tokenTtlDays").value(7))
-                .andExpect(jsonPath("$.roles.OWNER").isArray());
+        mvc.perform(post("/projects/{id}/members", projectId)
+                        .header("Authorization", bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"9888888888\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("role must not be null"));
+
+        mvc.perform(get("/projects/{id}/members", 0).header("Authorization", bearer(owner)))
+                .andExpect(status().isBadRequest());
+    }
+
+    // ---------- config is read live from the table ----------
+
+    @Test
+    void configChangesApplyWithoutRestart() throws Exception {
+        jdbc.update("UPDATE app_config SET config_value = '654321' WHERE config_key = 'auth.dummy-otp'");
+        try {
+            mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content(loginJson("9899999999", "654321", null)))
+                    .andExpect(status().isOk());
+            mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content(loginJson("9899999999", DUMMY_OTP, null)))
+                    .andExpect(status().isUnauthorized());
+        } finally {
+            jdbc.update("UPDATE app_config SET config_value = '123456' WHERE config_key = 'auth.dummy-otp'");
+        }
     }
 
     // ---------- helpers ----------

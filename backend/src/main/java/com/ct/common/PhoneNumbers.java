@@ -3,9 +3,13 @@ package com.ct.common;
 import java.util.regex.Pattern;
 
 /**
- * Normalises Indian mobile numbers to +91XXXXXXXXXX so the same person is always one user.
+ * Normalises Indian mobile numbers to {@code +91XXXXXXXXXX}, so the same person is always one user.
  */
 public final class PhoneNumbers {
+
+    /** Allowed characters in request bodies: digits, spaces, dashes and an optional leading +. */
+    public static final String INPUT_REGEX = "^\\+?[0-9][0-9 -]{8,16}$";
+    public static final String INPUT_MESSAGE = "must be a phone number (digits, spaces or dashes)";
 
     private static final Pattern INDIAN_MOBILE = Pattern.compile("[6-9]\\d{9}");
 

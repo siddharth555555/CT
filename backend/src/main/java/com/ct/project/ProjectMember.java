@@ -38,6 +38,7 @@ public class ProjectMember extends BaseEntity {
     private Instant removedAt;
 
     protected ProjectMember() {
+        // for JPA
     }
 
     public ProjectMember(Project project, AppUser user, Role role) {

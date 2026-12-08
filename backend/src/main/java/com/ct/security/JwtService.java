@@ -6,6 +6,7 @@ import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
@@ -21,13 +22,16 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * Issues and verifies HS256 tokens. Claims: sub = user id, ver = token version.
+ * Issues and verifies HS256 login tokens.
+ *
+ * <p>Claims: {@code sub} = app_user id, {@code ver} = the user's token version at login.
+ * The signing secret comes from the {@code APP_JWT_SECRET} environment variable.
  */
 @Service
 public class JwtService {
 
-    static final String ISSUER = "ct";
     static final String VERSION_CLAIM = "ver";
+    private static final String ISSUER = "ct";
     private static final int MIN_SECRET_LENGTH = 32;
 
     private final JwtEncoder encoder;
@@ -45,25 +49,22 @@ public class JwtService {
         this.configService = configService;
     }
 
-    public IssuedToken issue(AppUser user) {
+    /** Creates a signed token for the user, valid for {@code auth.token-ttl-days}. */
+    public Jwt issue(AppUser user) {
         Instant now = Instant.now();
-        Instant expiresAt = now.plus(Duration.ofDays(configService.current().tokenTtlDays()));
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(ISSUER)
                 .subject(String.valueOf(user.getId()))
                 .issuedAt(now)
-                .expiresAt(expiresAt)
+                .expiresAt(now.plus(Duration.ofDays(configService.tokenTtlDays())))
                 .claim(VERSION_CLAIM, user.getTokenVersion())
                 .build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
-        String token = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
-        return new IssuedToken(token, expiresAt);
+        return encoder.encode(JwtEncoderParameters.from(header, claims));
     }
 
+    /** Verifies signature and expiry. Used by Spring Security for every request with a bearer token. */
     public JwtDecoder decoder() {
         return decoder;
-    }
-
-    public record IssuedToken(String token, Instant expiresAt) {
     }
 }

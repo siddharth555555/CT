@@ -1,11 +1,12 @@
 package com.ct.project;
 
-import com.ct.project.ProjectDtos.AddMemberRequest;
-import com.ct.project.ProjectDtos.CreateProjectRequest;
-import com.ct.project.ProjectDtos.MemberResponse;
-import com.ct.project.ProjectDtos.ProjectResponse;
+import com.ct.project.dto.AddMemberRequest;
+import com.ct.project.dto.CreateProjectRequest;
+import com.ct.project.dto.MemberResponse;
+import com.ct.project.dto.ProjectResponse;
 import com.ct.security.CurrentUser;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -19,6 +20,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/**
+ * Projects and members. Access per project is checked by {@link com.ct.rbac.ProjectAccess}:
+ * non-members get 404, members without the permission get 403.
+ */
 @RestController
 @RequestMapping("/projects")
 public class ProjectController {
@@ -29,12 +34,14 @@ public class ProjectController {
         this.projectService = projectService;
     }
 
+    /** Any logged-in user can create a project and becomes its owner. */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ProjectResponse create(@Valid @RequestBody CreateProjectRequest request) {
         return projectService.create(CurrentUser.id(), request.name());
     }
 
+    /** The caller's projects, with their role on each. */
     @GetMapping
     public List<ProjectResponse> myProjects() {
         return projectService.listFor(CurrentUser.id());
@@ -42,21 +49,22 @@ public class ProjectController {
 
     @GetMapping("/{projectId}/members")
     @PreAuthorize("@access.can(#projectId, 'VIEW_PROJECT')")
-    public List<MemberResponse> members(@PathVariable Long projectId) {
+    public List<MemberResponse> members(@PathVariable @Positive Long projectId) {
         return projectService.listMembers(projectId);
     }
 
     @PostMapping("/{projectId}/members")
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("@access.can(#projectId, 'MANAGE_MEMBERS')")
-    public MemberResponse addMember(@PathVariable Long projectId, @Valid @RequestBody AddMemberRequest request) {
-        return projectService.addMember(projectId, request.phone(), request.name(), request.role());
+    public MemberResponse addMember(@PathVariable @Positive Long projectId,
+                                    @Valid @RequestBody AddMemberRequest request) {
+        return projectService.addMember(projectId, request);
     }
 
     @DeleteMapping("/{projectId}/members/{memberId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("@access.can(#projectId, 'MANAGE_MEMBERS')")
-    public void removeMember(@PathVariable Long projectId, @PathVariable Long memberId) {
+    public void removeMember(@PathVariable @Positive Long projectId, @PathVariable @Positive Long memberId) {
         projectService.removeMember(projectId, memberId);
     }
 }

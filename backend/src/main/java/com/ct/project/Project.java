@@ -16,6 +16,7 @@ public class Project extends BaseEntity {
     private String name;
 
     protected Project() {
+        // for JPA
     }
 
     public Project(String name) {

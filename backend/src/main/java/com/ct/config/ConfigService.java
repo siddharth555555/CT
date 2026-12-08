@@ -1,65 +1,168 @@
 package com.ct.config;
 
-import com.ct.common.ApiException;
+import com.ct.rbac.Permission;
+import com.ct.rbac.Role;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Holds the current config in memory. Loaded and validated at startup (invalid config stops the app),
- * and reloadable at runtime (invalid config is rejected and the old one is kept).
+ * Typed access to the {@code app_config} table.
+ *
+ * <p>Nothing is cached: every call reads the current row, so an edited value applies on the next
+ * request with no restart. All rows are validated once at startup and the app refuses to start if
+ * any are wrong. A row broken while the app is running fails safe: unknown permissions grant
+ * nothing, and a broken required value throws an {@link IllegalStateException}.
  */
 @Service
 public class ConfigService {
 
+    static final String DUMMY_OTP = "auth.dummy-otp";
+    static final String TOKEN_TTL_DAYS = "auth.token-ttl-days";
+    static final String PUBLIC_PATHS = "auth.public-paths";
+    static final String ROLE_PREFIX = "rbac.role.";
+
     private static final Logger log = LoggerFactory.getLogger(ConfigService.class);
 
     private final AppConfigRepository repository;
-    private volatile ConfigSnapshot current;
 
     public ConfigService(AppConfigRepository repository) {
         this.repository = repository;
     }
 
+    /** Stops startup if any config row is missing or invalid, listing every problem found. */
     @PostConstruct
-    void loadAtStartup() {
-        current = readAndValidate();
-        log.info("Loaded app_config: {} roles, public paths {}",
-                current.rolePermissions().size(), current.publicPaths());
+    void validateOnStartup() {
+        Map<String, String> rows = new HashMap<>();
+        repository.findAll().forEach(row -> rows.put(row.getConfigKey(), row.getConfigValue()));
+
+        List<String> errors = validate(rows);
+        if (!errors.isEmpty()) {
+            throw new IllegalStateException("Invalid app_config: " + String.join("; ", errors));
+        }
+        log.info("app_config is valid ({} rows)", rows.size());
     }
 
-    public ConfigSnapshot current() {
-        return current;
+    /** The fixed OTP accepted at login until a real OTP provider is added. */
+    public String dummyOtp() {
+        String otp = required(DUMMY_OTP);
+        if (otp.isBlank()) {
+            throw new IllegalStateException(DUMMY_OTP + " is blank");
+        }
+        return otp.trim();
+    }
+
+    /** How many days a login token stays valid. */
+    public int tokenTtlDays() {
+        String raw = required(TOKEN_TTL_DAYS);
+        try {
+            int days = Integer.parseInt(raw.trim());
+            if (days < 1) {
+                throw new IllegalStateException(TOKEN_TTL_DAYS + " must be at least 1");
+            }
+            return days;
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException(TOKEN_TTL_DAYS + " must be a whole number, got '" + raw + "'");
+        }
+    }
+
+    /** Whether a request path is reachable without a token (exact match). */
+    public boolean isPublicPath(String path) {
+        return repository.findByConfigKey(PUBLIC_PATHS)
+                .map(row -> splitList(row.getConfigValue()).contains(path))
+                .orElse(false);
+    }
+
+    /** What a role may do. A missing row or an unknown permission name grants nothing. */
+    public Set<Permission> permissionsFor(Role role) {
+        Set<Permission> permissions = EnumSet.noneOf(Permission.class);
+        repository.findByConfigKey(ROLE_PREFIX + role).ifPresent(row -> {
+            for (String name : splitList(row.getConfigValue())) {
+                try {
+                    permissions.add(Permission.valueOf(name));
+                } catch (IllegalArgumentException e) {
+                    log.warn("Ignoring unknown permission '{}' in {}{}", name, ROLE_PREFIX, role);
+                }
+            }
+        });
+        return permissions;
     }
 
     /**
-     * Re-reads the table. If the new rows are invalid, keeps the current config and throws a 400.
+     * Checks a full set of config rows and returns every problem found (empty if valid).
      */
-    public ConfigSnapshot reload() {
+    static List<String> validate(Map<String, String> rows) {
+        List<String> errors = new ArrayList<>();
+
+        String otp = rows.get(DUMMY_OTP);
+        if (otp == null || otp.isBlank()) {
+            errors.add(DUMMY_OTP + " is missing");
+        }
+
+        String ttl = rows.get(TOKEN_TTL_DAYS);
         try {
-            ConfigSnapshot fresh = readAndValidate();
-            current = fresh;
-            log.info("Reloaded app_config");
-            return fresh;
-        } catch (ConfigValidationException e) {
-            log.warn("Rejected app_config reload: {}", e.getErrors());
-            throw ApiException.badRequest(e.getMessage() + " (previous config kept)");
+            if (ttl == null || Integer.parseInt(ttl.trim()) < 1) {
+                errors.add(TOKEN_TTL_DAYS + " must be a whole number of at least 1");
+            }
+        } catch (NumberFormatException e) {
+            errors.add(TOKEN_TTL_DAYS + " must be a whole number of at least 1, got '" + ttl + "'");
         }
+
+        for (String path : splitList(rows.get(PUBLIC_PATHS))) {
+            if (!path.startsWith("/")) {
+                errors.add(PUBLIC_PATHS + " entry '" + path + "' must start with /");
+            }
+        }
+
+        for (Map.Entry<String, String> row : rows.entrySet()) {
+            if (!row.getKey().startsWith(ROLE_PREFIX)) {
+                continue;
+            }
+            String roleName = row.getKey().substring(ROLE_PREFIX.length());
+            if (!isEnumName(Role.class, roleName)) {
+                errors.add("unknown role '" + roleName + "'; valid roles: " + Arrays.toString(Role.values()));
+            }
+            for (String permission : splitList(row.getValue())) {
+                if (!isEnumName(Permission.class, permission)) {
+                    errors.add("unknown permission '" + permission + "' in " + row.getKey());
+                }
+            }
+        }
+        for (Role role : Role.values()) {
+            if (!rows.containsKey(ROLE_PREFIX + role)) {
+                errors.add(ROLE_PREFIX + role + " is missing");
+            }
+        }
+        return errors;
     }
 
-    public boolean isPublicPath(String path) {
-        return current.publicPaths().contains(path);
+    private String required(String key) {
+        return repository.findByConfigKey(key)
+                .map(AppConfig::getConfigValue)
+                .orElseThrow(() -> new IllegalStateException(key + " is missing from app_config"));
     }
 
-    private ConfigSnapshot readAndValidate() {
-        Map<String, String> rows = new HashMap<>();
-        for (AppConfig row : repository.findAll()) {
-            rows.put(row.getConfigKey(), row.getConfigValue());
+    /** Splits a comma-separated value, trimming spaces and dropping empty entries. */
+    private static List<String> splitList(String value) {
+        if (value == null || value.isBlank()) {
+            return List.of();
         }
-        return ConfigSnapshot.from(rows);
+        return Arrays.stream(value.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+
+    private static <E extends Enum<E>> boolean isEnumName(Class<E> type, String name) {
+        return Arrays.stream(type.getEnumConstants()).anyMatch(e -> e.name().equals(name));
     }
 }
