@@ -1,6 +1,5 @@
 package com.ct.config;
 
-import com.ct.project.ProjectType;
 import com.ct.rbac.Permission;
 import com.ct.rbac.Role;
 import jakarta.annotation.PostConstruct;
@@ -35,10 +34,10 @@ public class ConfigService {
     static final String PROJECT_ATTRIBUTES = "project.attributes";
     static final String SUPPLY_UNITS = "supply.units";
     static final String PAYMENT_MODES = "payment.modes";
-    static final String STAGES_PREFIX = "stages.";
 
-    /** Config rows that hold a list of codes, e.g. CEMENT or SOCIETY_NAME. One stage list per project type. */
-    private static final List<String> CODE_LISTS = codeListKeys();
+    /** Config rows that hold a list of codes, e.g. CEMENT or SOCIETY_NAME. */
+    private static final List<String> CODE_LISTS =
+            List.of(SUPPLY_ITEMS, SUPPLY_UNITS, PAYMENT_MODES, PROJECT_ATTRIBUTES);
     private static final String CODE_REGEX = "[A-Z][A-Z0-9_]*";
 
     private static final Logger log = LoggerFactory.getLogger(ConfigService.class);
@@ -122,11 +121,6 @@ public class ConfigService {
         return Set.copyOf(splitList(required(PAYMENT_MODES)));
     }
 
-    /** Stage codes, in order, that a project of this type starts with. */
-    public List<String> stagesFor(ProjectType type) {
-        return splitList(required(STAGES_PREFIX + type));
-    }
-
     /** Extra detail fields a project may have, e.g. CITY, PLOT_SIZE. */
     public Set<String> projectAttributes() {
         return Set.copyOf(splitList(required(PROJECT_ATTRIBUTES)));
@@ -190,14 +184,6 @@ public class ConfigService {
             }
         }
         return errors;
-    }
-
-    private static List<String> codeListKeys() {
-        List<String> keys = new ArrayList<>(List.of(SUPPLY_ITEMS, SUPPLY_UNITS, PAYMENT_MODES, PROJECT_ATTRIBUTES));
-        for (ProjectType type : ProjectType.values()) {
-            keys.add(STAGES_PREFIX + type);
-        }
-        return List.copyOf(keys);
     }
 
     private String required(String key) {

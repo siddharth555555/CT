@@ -12,144 +12,249 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Project start, stage tracker (F13) and payment milestones (F12). Phone numbers here start with 95.
+ * Stage plan from templates (planning, per-floor structure, gates) and milestones agreed between the
+ * owner and a service provider. Phone numbers here start with 95.
  */
 class StageMilestoneIntegrationTest extends ApiTestSupport {
 
-    @Test
-    void startCreatesStagesAndOnlyActiveProjectsMoveForward() throws Exception {
-        String owner = login("9500000001");
-        String contractor = login("9500000002");
-        String supervisor = login("9500000003");
-        long projectId = createProject(owner, "Kumar house");
-        addMember(owner, projectId, "9500000002", "CONTRACTOR");
-        addMember(owner, projectId, "9500000003", "SUPERVISOR");
-
-        // Milestones can be set up before the start, but not requested
-        long milestoneId = idAt(createMilestone(owner, projectId, "{\"title\":\"Footing done\",\"amount\":150000}")
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("PENDING"))
-                .andReturn().getResponse().getContentAsString(), "$.id");
-        mvc.perform(post("/projects/{id}/milestones/{mid}/request", projectId, milestoneId)
-                        .header("Authorization", bearer(contractor)))
-                .andExpect(status().isConflict())
-                .andExpect(code("PROJECT_NOT_ACTIVE"));
-        mvc.perform(get("/projects/{id}/stages", projectId).header("Authorization", bearer(owner)))
-                .andExpect(jsonPath("$", hasSize(0)));
-
-        // Anyone working on the project can start it, once
-        mvc.perform(post("/projects/{id}/start", projectId).header("Authorization", bearer(supervisor)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("ACTIVE"))
-                .andExpect(jsonPath("$.startDate").isNotEmpty());
-        mvc.perform(post("/projects/{id}/start", projectId).header("Authorization", bearer(owner)))
-                .andExpect(status().isConflict())
-                .andExpect(code("PROJECT_ALREADY_STARTED"));
-
-        // Stages come from the NEW_BUILD template
-        String stages = mvc.perform(get("/projects/{id}/stages", projectId).header("Authorization", bearer(contractor)))
-                .andExpect(jsonPath("$", hasSize(8)))
-                .andExpect(jsonPath("$[0].stageCode").value("EXCAVATION_FOUNDATION"))
-                .andExpect(jsonPath("$[0].status").value("NOT_STARTED"))
-                .andReturn().getResponse().getContentAsString();
-        long firstStage = idAt(stages, "$[0].id");
-
-        updateStage(contractor, projectId, firstStage, "IN_PROGRESS")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.startedOn").isNotEmpty())
-                .andExpect(jsonPath("$.completedOn").doesNotExist());
-        updateStage(contractor, projectId, firstStage, "DONE")
-                .andExpect(jsonPath("$.completedOn").isNotEmpty());
-        updateStage(supervisor, projectId, firstStage, "IN_PROGRESS")
-                .andExpect(status().isForbidden());
-        updateStage(owner, projectId, 999999L, "DONE")
-                .andExpect(status().isNotFound())
-                .andExpect(code("STAGE_NOT_FOUND"));
+    /** 6 planning + 4 structure + 2 per floor (columns, slab) + 1 per floor (brickwork) + 7 finishing + 2 handover. */
+    private static int stageCount(int floors) {
+        return 6 + 4 + 2 * floors + floors + 7 + 2;
     }
 
     @Test
-    void milestoneRequestApproveRejectFlow() throws Exception {
-        String owner = login("9500000011");
-        String contractor = login("9500000012");
-        long projectId = createProject(owner, "Joshi house");
-        addMember(owner, projectId, "9500000012", "CONTRACTOR");
+    void planIsBuiltOnCreateAndFollowsFloors() throws Exception {
+        String owner = login("9500000001");
+        String contractor = login("9500000002");
+        long projectId = createWith(owner, "{\"name\":\"Kumar house\",\"projectType\":\"NEW_BUILD\",\"floors\":2}");
+        addMember(owner, projectId, "9500000002", "CONTRACTOR");
+
+        // Planning first, then structure interleaved by floor, brickwork per floor, then finishing
+        String plan = stages(owner, projectId)
+                .andExpect(jsonPath("$", hasSize(stageCount(2))))
+                .andExpect(jsonPath("$[0].phase").value("PLANNING"))
+                .andExpect(jsonPath("$[1].stageCode").value("ARCHITECTURAL_DESIGN"))
+                .andExpect(jsonPath("$[1].role").value("ARCHITECT"))
+                .andExpect(jsonPath("$[10].stageCode").value("COLUMNS"))
+                .andExpect(jsonPath("$[10].floor").value(0))
+                .andExpect(jsonPath("$[11].stageCode").value("SLAB"))
+                .andExpect(jsonPath("$[11].waitDays").value(7))
+                .andExpect(jsonPath("$[12].stageCode").value("COLUMNS"))
+                .andExpect(jsonPath("$[12].floor").value(1))
+                .andExpect(jsonPath("$[14].stageCode").value("BRICKWORK"))
+                .andExpect(jsonPath("$[" + (stageCount(2) - 1) + "].stageCode").value("HANDOVER"))
+                .andReturn().getResponse().getContentAsString();
+        long columnsFloor1 = idAt(plan, "$[12].id");
+
+        // Floors change: stages added or removed to match
+        replaceDetails(owner, projectId, 3).andExpect(status().isOk());
+        stages(owner, projectId).andExpect(jsonPath("$", hasSize(stageCount(3))));
+        replaceDetails(owner, projectId, 2).andExpect(status().isOk());
+
+        // ...but not if a stage that would go has started
         mvc.perform(post("/projects/{id}/start", projectId).header("Authorization", bearer(owner)))
                 .andExpect(status().isOk());
-        long stageId = idAt(mvc.perform(get("/projects/{id}/stages", projectId).header("Authorization", bearer(owner)))
-                .andReturn().getResponse().getContentAsString(), "$[1].id");
+        updateStage(contractor, projectId, columnsFloor1, "IN_PROGRESS").andExpect(status().isOk());
+        replaceDetails(owner, projectId, 1)
+                .andExpect(status().isConflict())
+                .andExpect(code("PLAN_CHANGE_BLOCKED"));
+    }
 
-        createMilestone(contractor, projectId, "{\"title\":\"X\",\"amount\":1}")
-                .andExpect(status().isForbidden());
-        createMilestone(owner, projectId, "{\"title\":\"X\",\"amount\":1,\"stageId\":999999}")
-                .andExpect(status().isNotFound())
-                .andExpect(code("STAGE_NOT_FOUND"));
-        createMilestone(owner, projectId, "{\"title\":\"X\",\"amount\":0}")
-                .andExpect(status().isBadRequest())
-                .andExpect(code("VALIDATION_FAILED"));
+    @Test
+    void stageRolesPhasesAndGates() throws Exception {
+        String owner = login("9500000011");
+        String architect = login("9500000012");
+        String contractor = login("9500000013");
+        String engineer = login("9500000014");
+        long projectId = createProject(owner, "Joshi house");
+        addMember(owner, projectId, "9500000012", "ARCHITECT");
+        addMember(owner, projectId, "9500000013", "CONTRACTOR");
+        addMember(owner, projectId, "9500000014", "ENGINEER");
+        String plan = stages(owner, projectId).andReturn().getResponse().getContentAsString();
+        long design = idAt(plan, "$[1].id");
+        long sitePrep = idAt(plan, "$[6].id");
+        long foundation = idAt(plan, "$[8].id");
+        long slab = idAt(plan, "$[11].id");
 
-        long milestoneId = idAt(createMilestone(owner, projectId,
-                        "{\"title\":\"Plinth beam cast\",\"amount\":200000,\"stageId\":" + stageId + "}")
-                .andExpect(jsonPath("$.stageCode").value("PLINTH_COLUMNS"))
+        // Planning stages move before Start, only by their own role or the owner
+        updateStage(contractor, projectId, design, "IN_PROGRESS")
+                .andExpect(status().isForbidden())
+                .andExpect(code("ACCESS_DENIED"));
+        updateStage(architect, projectId, design, "IN_PROGRESS").andExpect(status().isOk());
+        updateStage(architect, projectId, design, "DONE")
+                .andExpect(status().isConflict())
+                .andExpect(code("STAGE_SIGNOFF_REQUIRED"));
+        signOff(engineer, projectId, design).andExpect(status().isForbidden());
+        signOff(owner, projectId, design)
+                .andExpect(jsonPath("$.signedOffBy").isNumber());
+        updateStage(architect, projectId, design, "DONE")
+                .andExpect(jsonPath("$.status").value("DONE"));
+
+        // Site stages wait for Start
+        updateStage(contractor, projectId, foundation, "IN_PROGRESS")
+                .andExpect(status().isConflict())
+                .andExpect(code("PROJECT_NOT_ACTIVE"));
+        mvc.perform(post("/projects/{id}/start", projectId).header("Authorization", bearer(engineer)))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+
+        // Engineer signs off reinforcement before it's done
+        updateStage(contractor, projectId, foundation, "IN_PROGRESS").andExpect(status().isOk());
+        signOff(engineer, projectId, foundation).andExpect(status().isOk());
+        updateStage(contractor, projectId, foundation, "DONE").andExpect(jsonPath("$.status").value("DONE"));
+
+        // Slab also needs 7 curing days
+        updateStage(contractor, projectId, slab, "IN_PROGRESS").andExpect(status().isOk());
+        signOff(engineer, projectId, slab).andExpect(status().isOk());
+        updateStage(contractor, projectId, slab, "DONE")
+                .andExpect(status().isConflict())
+                .andExpect(code("STAGE_WAIT_PENDING"));
+
+        // Sign-off only where the stage needs one, and only while in progress
+        signOff(owner, projectId, sitePrep).andExpect(code("INVALID_STAGE_STATE"));
+
+        // Planned dates (owner)
+        planStage(owner, projectId, sitePrep, "{\"plannedStart\":\"2027-05-10\",\"plannedEnd\":\"2027-05-01\"}")
+                .andExpect(code("INVALID_DATE_RANGE"));
+        planStage(owner, projectId, sitePrep, "{\"plannedStart\":\"2027-05-01\",\"plannedEnd\":\"2027-05-10\"}")
+                .andExpect(jsonPath("$.plannedEnd").value("2027-05-10"));
+        planStage(contractor, projectId, sitePrep, "{}").andExpect(status().isForbidden());
+    }
+
+    @Test
+    void milestonesAreAgreedBetweenOwnerAndPayee() throws Exception {
+        String owner = login("9500000021");
+        String contractor = login("9500000022");
+        String architect = login("9500000023");
+        long projectId = createProject(owner, "Rao house");
+        long ownerId = idAt(mvc.perform(get("/me").header("Authorization", bearer(owner)))
                 .andReturn().getResponse().getContentAsString(), "$.id");
+        long contractorId = idAt(addMember(owner, projectId, "9500000022", "CONTRACTOR"), "$.userId");
+        long architectId = idAt(addMember(owner, projectId, "9500000023", "ARCHITECT"), "$.userId");
+        long foundation = idAt(stages(owner, projectId).andReturn().getResponse().getContentAsString(), "$[8].id");
 
-        milestoneAction(contractor, projectId, milestoneId, "request")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("REQUESTED"))
-                .andExpect(jsonPath("$.requestedBy").isNumber());
-        milestoneAction(contractor, projectId, milestoneId, "approve")
+        // Payee must be a non-owner member; only owner or payee may propose
+        propose(owner, projectId, "{\"title\":\"X\",\"amount\":1,\"payeeUserId\":" + ownerId + "}")
+                .andExpect(code("INVALID_PAYEE"));
+        propose(architect, projectId, "{\"title\":\"X\",\"amount\":1,\"payeeUserId\":" + contractorId + "}")
                 .andExpect(status().isForbidden());
 
-        mvc.perform(post("/projects/{id}/milestones/{mid}/reject", projectId, milestoneId)
+        // Owner proposes contractor terms; only the contractor can accept
+        long foundationPay = idAt(propose(owner, projectId, "{\"title\":\"Foundation done\",\"amount\":200000,"
+                        + "\"payeeUserId\":" + contractorId + ",\"stageId\":" + foundation + "}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.stageCode").value("FOUNDATION"))
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        action(owner, projectId, foundationPay, "accept").andExpect(status().isForbidden());
+        action(architect, projectId, foundationPay, "accept").andExpect(status().isForbidden());
+        action(contractor, projectId, foundationPay, "accept")
+                .andExpect(jsonPath("$.status").value("AGREED"))
+                .andExpect(jsonPath("$.agreedBy").value(contractorId));
+        action(contractor, projectId, foundationPay, "request")
+                .andExpect(status().isConflict())
+                .andExpect(code("STAGE_NOT_DONE"));
+
+        // Architect proposes their fee; owner declines, architect revises, owner accepts
+        long fee = idAt(propose(architect, projectId, "{\"title\":\"Design fee\",\"amount\":50000,"
+                        + "\"payeeUserId\":" + architectId + "}")
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        action(contractor, projectId, fee, "accept").andExpect(status().isForbidden());
+        mvc.perform(post("/projects/{id}/milestones/{mid}/decline", projectId, fee)
                         .header("Authorization", bearer(owner))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"note\":\"Curing not done\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("REJECTED"))
-                .andExpect(jsonPath("$.decisionNote").value("Curing not done"));
+                        .content("{\"note\":\"Too high\"}"))
+                .andExpect(jsonPath("$.status").value("DECLINED"))
+                .andExpect(jsonPath("$.decisionNote").value("Too high"));
+        revise(architect, projectId, fee, "{\"title\":\"Design fee\",\"amount\":45000,\"payeeUserId\":" + architectId + "}")
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.amount").value(45000));
+        action(owner, projectId, fee, "accept").andExpect(jsonPath("$.status").value("AGREED"));
 
-        milestoneAction(contractor, projectId, milestoneId, "request")
-                .andExpect(jsonPath("$.status").value("REQUESTED"))
-                .andExpect(jsonPath("$.decisionNote").doesNotExist());
-        milestoneAction(owner, projectId, milestoneId, "approve")
-                .andExpect(jsonPath("$.status").value("APPROVED"));
-        milestoneAction(contractor, projectId, milestoneId, "request")
-                .andExpect(status().isConflict())
+        // Only the payee requests; owner approves (works before Start for planning fees)
+        action(contractor, projectId, fee, "request").andExpect(status().isForbidden());
+        action(architect, projectId, fee, "request").andExpect(jsonPath("$.status").value("REQUESTED"));
+        action(owner, projectId, fee, "approve").andExpect(jsonPath("$.status").value("APPROVED"));
+
+        // Terms are locked once money moved
+        mvc.perform(post("/projects/{id}/payments", projectId).header("Authorization", bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"milestoneId\":" + foundationPay + ",\"amount\":10000,\"mode\":\"UPI\",\"kind\":\"ADVANCE\"}"))
+                .andExpect(status().isCreated());
+        revise(owner, projectId, foundationPay, "{\"title\":\"Foundation\",\"amount\":1,\"payeeUserId\":" + contractorId + "}")
                 .andExpect(code("INVALID_MILESTONE_STATE"));
 
         mvc.perform(get("/projects/{id}/milestones", projectId).header("Authorization", bearer(contractor)))
-                .andExpect(jsonPath("$", hasSize(1)));
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].money.paid").value(10000))
+                .andExpect(jsonPath("$[0].money.status").value("ADVANCE_PAID"));
     }
 
     @Test
-    void renovationUsesItsTemplateAndKeepsRecordedStartDate() throws Exception {
-        String owner = login("9500000021");
-        long projectId = idAt(mvc.perform(post("/projects").header("Authorization", bearer(owner))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Flat 1204\",\"projectType\":\"RENOVATION\",\"startDate\":\"2027-02-01\"}"))
-                .andReturn().getResponse().getContentAsString(), "$.id");
+    void renovationUsesItsTemplateAndStartKeepsRecordedDate() throws Exception {
+        String owner = login("9500000031");
+        long projectId = createWith(owner,
+                "{\"name\":\"Flat 1204\",\"projectType\":\"RENOVATION\",\"startDate\":\"2027-02-01\"}");
 
-        mvc.perform(post("/projects/{id}/start", projectId).header("Authorization", bearer(owner)))
-                .andExpect(jsonPath("$.startDate").value("2027-02-01"));
-        mvc.perform(get("/projects/{id}/stages", projectId).header("Authorization", bearer(owner)))
+        stages(owner, projectId)
                 .andExpect(jsonPath("$", hasSize(6)))
                 .andExpect(jsonPath("$[0].stageCode").value("DEMOLITION"));
+        mvc.perform(post("/projects/{id}/start", projectId).header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$.startDate").value("2027-02-01"));
+        mvc.perform(post("/projects/{id}/start", projectId).header("Authorization", bearer(owner)))
+                .andExpect(code("PROJECT_ALREADY_STARTED"));
     }
 
-    private ResultActions createMilestone(String token, long projectId, String json) throws Exception {
-        return mvc.perform(post("/projects/{id}/milestones", projectId).header("Authorization", bearer(token))
+    private long createWith(String token, String json) throws Exception {
+        return idAt(mvc.perform(post("/projects").header("Authorization", bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+    }
+
+    private ResultActions replaceDetails(String token, long projectId, int floors) throws Exception {
+        return mvc.perform(put("/projects/{id}", projectId).header("Authorization", bearer(token))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(json));
+                .content("{\"name\":\"Kumar house\",\"projectType\":\"NEW_BUILD\",\"floors\":" + floors + "}"));
     }
 
-    private ResultActions milestoneAction(String token, long projectId, long milestoneId, String action)
-            throws Exception {
-        return mvc.perform(post("/projects/{id}/milestones/{mid}/" + action, projectId, milestoneId)
-                .header("Authorization", bearer(token)));
+    private ResultActions stages(String token, long projectId) throws Exception {
+        return mvc.perform(get("/projects/{id}/stages", projectId).header("Authorization", bearer(token)));
     }
 
     private ResultActions updateStage(String token, long projectId, long stageId, String status) throws Exception {
         return mvc.perform(put("/projects/{id}/stages/{sid}", projectId, stageId).header("Authorization", bearer(token))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"" + status + "\"}"));
+    }
+
+    private ResultActions signOff(String token, long projectId, long stageId) throws Exception {
+        return mvc.perform(post("/projects/{id}/stages/{sid}/sign-off", projectId, stageId)
+                .header("Authorization", bearer(token)));
+    }
+
+    private ResultActions planStage(String token, long projectId, long stageId, String json) throws Exception {
+        return mvc.perform(put("/projects/{id}/stages/{sid}/plan", projectId, stageId)
+                .header("Authorization", bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
+    private ResultActions propose(String token, long projectId, String json) throws Exception {
+        return mvc.perform(post("/projects/{id}/milestones", projectId).header("Authorization", bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
+    private ResultActions revise(String token, long projectId, long milestoneId, String json) throws Exception {
+        return mvc.perform(put("/projects/{id}/milestones/{mid}", projectId, milestoneId)
+                .header("Authorization", bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
+    private ResultActions action(String token, long projectId, long milestoneId, String action) throws Exception {
+        return mvc.perform(post("/projects/{id}/milestones/{mid}/" + action, projectId, milestoneId)
+                .header("Authorization", bearer(token)));
     }
 }

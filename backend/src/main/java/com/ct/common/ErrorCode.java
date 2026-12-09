@@ -22,6 +22,8 @@ public enum ErrorCode {
     INVALID_UNIT(HttpStatus.BAD_REQUEST, "Unit is not in the allowed list"),
     INVALID_PAYMENT_MODE(HttpStatus.BAD_REQUEST, "Payment mode is not in the allowed list"),
     INVALID_PAYMENT_TARGET(HttpStatus.BAD_REQUEST, "Give exactly one of orderId or milestoneId"),
+    FLOORS_REQUIRED(HttpStatus.BAD_REQUEST, "floors is required for a NEW_BUILD project"),
+    INVALID_PAYEE(HttpStatus.BAD_REQUEST, "Payee must be an active member of the project other than an owner"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
     // 401 Unauthorized
@@ -55,6 +57,12 @@ public enum ErrorCode {
     INVALID_STATUS_CHANGE(HttpStatus.CONFLICT,
             "Use Start to begin a project; a started project can't go back to PLANNING"),
     INVALID_MILESTONE_STATE(HttpStatus.CONFLICT, "This milestone can't do that in its current state"),
+    INVALID_STAGE_STATE(HttpStatus.CONFLICT, "This stage can't do that in its current state"),
+    STAGE_SIGNOFF_REQUIRED(HttpStatus.CONFLICT, "This stage needs a sign-off before it can be marked done"),
+    STAGE_WAIT_PENDING(HttpStatus.CONFLICT, "This stage's waiting time (e.g. curing) isn't over yet"),
+    STAGE_NOT_DONE(HttpStatus.CONFLICT, "The linked stage must be done first"),
+    PLAN_CHANGE_BLOCKED(HttpStatus.CONFLICT,
+            "This change would remove stages that have started or have milestones"),
     INVALID_ORDER_STATE(HttpStatus.CONFLICT, "This order can't do that in its current state"),
     INVALID_DELIVERY_STATE(HttpStatus.CONFLICT, "This delivery can't do that in its current state"),
     DELIVERY_EXCEEDS_ORDER(HttpStatus.CONFLICT, "Delivered quantity can't be more than ordered"),

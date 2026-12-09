@@ -4,8 +4,10 @@ import com.ct.project.ContractType;
 import com.ct.project.ProjectStatus;
 import com.ct.project.ProjectType;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
@@ -14,10 +16,11 @@ import java.time.LocalDate;
 import java.util.Map;
 
 /**
- * Creates a project, or replaces its details (PUT). Only name and projectType are required.
+ * Creates a project, or replaces its details (PUT). name and projectType are required; floors too for NEW_BUILD.
  *
  * @param name       e.g. "Sharma house, Sector 45"
  * @param budget     in rupees, up to 2 decimals
+ * @param floors     number of floors, ground = 1; required for NEW_BUILD (drives per-floor stages)
  * @param status     null = PLANNING on create, unchanged on update
  * @param attributes display-only details keyed by names from config key project.attributes,
  *                   e.g. {"CITY": "Gurgaon", "PLOT_SIZE": "200 gaj"}; blank values are dropped
@@ -35,6 +38,14 @@ public record ProjectRequest(
         @PositiveOrZero
         @Digits(integer = 12, fraction = 2)
         BigDecimal budget,
+
+        @PositiveOrZero
+        @Digits(integer = 12, fraction = 2)
+        BigDecimal contractValue,
+
+        @Positive
+        @Max(50)
+        Integer floors,
 
         ProjectStatus status,
 

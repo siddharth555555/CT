@@ -12,4 +12,6 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     List<Payment> findByOrderIdOrderByPaidOnAscIdAsc(Long orderId);
 
     List<Payment> findByMilestoneIdOrderByPaidOnAscIdAsc(Long milestoneId);
+
+    boolean existsByMilestoneId(Long milestoneId);
 }

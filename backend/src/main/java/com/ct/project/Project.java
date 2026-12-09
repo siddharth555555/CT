@@ -40,9 +40,17 @@ public class Project extends BaseEntity {
     @Column(name = "contract_type", length = 20)
     private ContractType contractType;
 
-    /** In rupees; optional. */
+    /** In rupees; optional. Includes material the owner buys, so it differs from the contract value. */
     @Column(name = "budget", precision = 14, scale = 2)
     private BigDecimal budget;
+
+    /** Value agreed with the contractor, in rupees; optional. */
+    @Column(name = "contract_value", precision = 14, scale = 2)
+    private BigDecimal contractValue;
+
+    /** Number of floors, ground = 1. Required for NEW_BUILD; drives the per-floor stages. */
+    @Column(name = "floors")
+    private Integer floors;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
@@ -76,12 +84,14 @@ public class Project extends BaseEntity {
      * @throws ApiException INVALID_STATUS_CHANGE if this would leave or re-enter PLANNING; use {@link #start}
      */
     public void updateDetails(String name, ProjectType projectType, ContractType contractType, BigDecimal budget,
-                              ProjectStatus status, LocalDate startDate, LocalDate targetEndDate,
-                              Map<String, String> attributes) {
+                              BigDecimal contractValue, Integer floors, ProjectStatus status, LocalDate startDate,
+                              LocalDate targetEndDate, Map<String, String> attributes) {
         this.name = name;
         this.projectType = projectType;
         this.contractType = contractType;
         this.budget = budget;
+        this.contractValue = contractValue;
+        this.floors = floors;
         if (status != null && status != this.status) {
             if (this.status == ProjectStatus.PLANNING || status == ProjectStatus.PLANNING) {
                 throw new ApiException(ErrorCode.INVALID_STATUS_CHANGE);
@@ -109,13 +119,6 @@ public class Project extends BaseEntity {
         }
     }
 
-    /** Throws PROJECT_NOT_ACTIVE unless the project is ACTIVE. */
-    public void requireActive() {
-        if (status != ProjectStatus.ACTIVE) {
-            throw new ApiException(ErrorCode.PROJECT_NOT_ACTIVE);
-        }
-    }
-
     public String getName() {
         return name;
     }
@@ -130,6 +133,14 @@ public class Project extends BaseEntity {
 
     public BigDecimal getBudget() {
         return budget;
+    }
+
+    public BigDecimal getContractValue() {
+        return contractValue;
+    }
+
+    public Integer getFloors() {
+        return floors;
     }
 
     public ProjectStatus getStatus() {

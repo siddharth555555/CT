@@ -10,11 +10,14 @@ import java.util.Optional;
 
 public interface MilestoneRepository extends JpaRepository<Milestone, Long> {
 
-    @EntityGraph(attributePaths = "stage")
+    @EntityGraph(attributePaths = {"stage", "payee"})
     List<Milestone> findByProjectIdOrderByIdAsc(Long projectId);
 
-    @EntityGraph(attributePaths = "stage")
+    @EntityGraph(attributePaths = {"stage", "payee"})
     Optional<Milestone> findByIdAndProjectId(Long id, Long projectId);
+
+    /** Used before removing a stage from the plan. */
+    boolean existsByStageId(Long stageId);
 
     /** A milestone of this project, or MILESTONE_NOT_FOUND (also when it belongs to another project). */
     default Milestone getOrThrow(Long id, Long projectId) {

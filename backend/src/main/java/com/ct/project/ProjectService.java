@@ -55,7 +55,7 @@ public class ProjectService {
         this.stageService = stageService;
     }
 
-    /** Creates a project with its details; the creator becomes its OWNER. */
+    /** Creates a project with its details and stage plan; the creator becomes its OWNER. */
     @Transactional
     public ProjectDetailResponse create(Long creatorId, ProjectRequest request) {
         AppUser creator = users.findById(creatorId)
@@ -64,6 +64,7 @@ public class ProjectService {
         applyDetails(project, request);
         projects.save(project);
         members.save(new ProjectMember(project, creator, Role.OWNER));
+        stageService.syncPlan(project);
         // Write now so createdAt is filled in the response.
         projects.flush();
         return ProjectDetailResponse.from(project, Role.OWNER);
@@ -76,11 +77,15 @@ public class ProjectService {
         return ProjectDetailResponse.from(project, access.roleOf(projectId));
     }
 
-    /** Replaces a project's details (name, type, budget, dates, attributes...). */
+    /**
+     * Replaces a project's details (name, type, floors, money, dates, attributes...). A type or floor
+     * change adds or removes stages to match, refused if it would drop started stages.
+     */
     @Transactional
     public ProjectDetailResponse updateDetails(Long projectId, ProjectRequest request) {
         Project project = projects.getOrThrow(projectId);
         applyDetails(project, request);
+        stageService.syncPlan(project);
         projects.flush();
         return ProjectDetailResponse.from(project, access.roleOf(projectId));
     }
@@ -142,23 +147,26 @@ public class ProjectService {
     }
 
     /**
-     * Starts a PLANNING project: status becomes ACTIVE, the start date is set to today if none was
-     * recorded, and the stages for its type are created from config.
+     * Starts site work on a PLANNING project: status becomes ACTIVE and the start date is set to today
+     * if none was recorded. (The stage plan already exists from creation.)
      */
     @Transactional
     public ProjectDetailResponse start(Long projectId) {
         Project project = projects.getOrThrow(projectId);
         project.start(Dates.today());
-        stageService.createFromTemplate(project);
         projects.flush();
         return ProjectDetailResponse.from(project, access.roleOf(projectId));
     }
 
     /**
-     * Validates and copies the request onto the project: end date not before start date, attribute
+     * Validates and copies the request onto the project: floors given for NEW_BUILD, end date not before
+     * start date, attribute
      * names upper-cased and allowed by config key project.attributes, blank attribute values dropped.
      */
     private void applyDetails(Project project, ProjectRequest request) {
+        if (request.projectType() == ProjectType.NEW_BUILD && request.floors() == null) {
+            throw new ApiException(ErrorCode.FLOORS_REQUIRED);
+        }
         if (request.startDate() != null && request.targetEndDate() != null
                 && request.targetEndDate().isBefore(request.startDate())) {
             throw new ApiException(ErrorCode.INVALID_DATE_RANGE);
@@ -175,7 +183,8 @@ public class ProjectService {
             });
         }
         project.updateDetails(request.name().trim(), request.projectType(), request.contractType(),
-                request.budget(), request.status(), request.startDate(), request.targetEndDate(), attributes);
+                request.budget(), request.contractValue(), request.floors(), request.status(),
+                request.startDate(), request.targetEndDate(), attributes);
     }
 
     /** Removes a member but keeps their row and history. A project always keeps at least one owner. */

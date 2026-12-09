@@ -49,7 +49,8 @@ public class PaymentService {
 
     /**
      * Records a payment against exactly one order or milestone of the project.
-     * Refused if the order is rejected/cancelled, or the amount is more than the known balance.
+     * Refused if the order is rejected/cancelled, the milestone isn't agreed yet, or the amount is more
+     * than the known balance.
      */
     @Transactional
     public PaymentResponse record(Long projectId, RecordPaymentRequest request) {
@@ -70,6 +71,9 @@ public class PaymentService {
             summary = forOrder(order);
         } else {
             milestone = milestones.getOrThrow(request.milestoneId(), projectId);
+            if (!milestone.isPayable()) {
+                throw new ApiException(ErrorCode.INVALID_MILESTONE_STATE);
+            }
             summary = forMilestone(milestone);
         }
         if (summary.balance() != null && request.amount().compareTo(summary.balance()) > 0) {
@@ -81,6 +85,12 @@ public class PaymentService {
                 mode, request.kind(), Text.trimToNull(request.reference()), Text.trimToNull(request.note())));
         payments.flush();
         return PaymentResponse.from(payment);
+    }
+
+    /** Whether anything was paid against a milestone (then its terms can't change). */
+    @Transactional(readOnly = true)
+    public boolean hasMilestonePayments(Long milestoneId) {
+        return payments.existsByMilestoneId(milestoneId);
     }
 
     /** All payments of a project, newest first. */

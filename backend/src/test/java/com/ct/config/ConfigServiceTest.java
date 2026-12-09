@@ -22,8 +22,6 @@ class ConfigServiceTest {
         rows.put("supply.units", "BAG, TON");
         rows.put("payment.modes", "UPI, CASH");
         rows.put("project.attributes", "CITY, PLOT_SIZE");
-        rows.put("stages.NEW_BUILD", "FOUNDATION, SLAB");
-        rows.put("stages.RENOVATION", "DEMOLITION");
         for (Role role : Role.values()) {
             rows.put("rbac.role." + role, "VIEW_PROJECT");
         }
@@ -62,10 +60,7 @@ class ConfigServiceTest {
         assertThat(ConfigService.validate(rows)).anyMatch(error -> error.contains("'red bricks'"));
 
         rows.remove("supply.items");
-        rows.remove("stages.RENOVATION");
-        assertThat(ConfigService.validate(rows))
-                .anyMatch(error -> error.contains("supply.items is missing"))
-                .anyMatch(error -> error.contains("stages.RENOVATION is missing"));
+        assertThat(ConfigService.validate(rows)).anyMatch(error -> error.contains("supply.items is missing"));
     }
 
     @Test

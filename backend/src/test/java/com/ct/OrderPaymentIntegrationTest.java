@@ -139,7 +139,7 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
         String owner = login("9400000011");
         String contractor = login("9400000012");
         long projectId = createProject(owner, "Chawla house");
-        addMember(owner, projectId, "9400000012", "CONTRACTOR");
+        long contractorId = idAt(addMember(owner, projectId, "9400000012", "CONTRACTOR"), "$.userId");
         // Contact-only supplier: no account, so the owner responds for them
         long supplierId = idAt(addSupplier(owner, projectId, "{\"phone\":\"9400000013\",\"items\":[\"SAND\"]}")
                 .andReturn().getResponse().getContentAsString(), "$.supplierId");
@@ -180,12 +180,17 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.money.total").doesNotExist())
                 .andExpect(jsonPath("$.money.status").value("ADVANCE_PAID"));
 
-        // Milestone payments
+        // Milestone payments: only once both sides agreed
         long milestoneId = idAt(mvc.perform(post("/projects/{id}/milestones", projectId)
                         .header("Authorization", bearer(owner))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Mobilisation\",\"amount\":100000}"))
+                        .content("{\"title\":\"Mobilisation\",\"amount\":100000,\"payeeUserId\":" + contractorId + "}"))
                 .andReturn().getResponse().getContentAsString(), "$.id");
+        pay(owner, projectId, "{\"milestoneId\":" + milestoneId + ",\"amount\":100,\"mode\":\"CASH\",\"kind\":\"ADVANCE\"}")
+                .andExpect(code("INVALID_MILESTONE_STATE"));
+        mvc.perform(post("/projects/{id}/milestones/{mid}/accept", projectId, milestoneId)
+                        .header("Authorization", bearer(contractor)))
+                .andExpect(jsonPath("$.status").value("AGREED"));
         pay(owner, projectId, "{\"milestoneId\":" + milestoneId
                 + ",\"amount\":30000,\"mode\":\"BANK_TRANSFER\",\"kind\":\"ADVANCE\",\"paidOn\":\"2027-01-05\"}")
                 .andExpect(status().isCreated())

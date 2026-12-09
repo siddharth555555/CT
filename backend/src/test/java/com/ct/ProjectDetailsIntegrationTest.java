@@ -79,16 +79,20 @@ class ProjectDetailsIntegrationTest extends ApiTestSupport {
     void detailsAreValidated() throws Exception {
         String owner = login("9600000011");
 
-        createWith(owner, "{\"name\":\"A\",\"projectType\":\"NEW_BUILD\",\"attributes\":{\"COLOUR\":\"red\"}}")
+        createWith(owner, "{\"name\":\"A\",\"projectType\":\"NEW_BUILD\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(code("FLOORS_REQUIRED"));
+
+        createWith(owner, "{\"name\":\"A\",\"projectType\":\"NEW_BUILD\",\"floors\":1,\"attributes\":{\"COLOUR\":\"red\"}}")
                 .andExpect(status().isBadRequest())
                 .andExpect(code("INVALID_PROJECT_ATTRIBUTE"));
 
-        createWith(owner, "{\"name\":\"A\",\"projectType\":\"NEW_BUILD\","
+        createWith(owner, "{\"name\":\"A\",\"projectType\":\"NEW_BUILD\",\"floors\":1,"
                 + "\"startDate\":\"2027-05-01\",\"targetEndDate\":\"2027-04-01\"}")
                 .andExpect(status().isBadRequest())
                 .andExpect(code("INVALID_DATE_RANGE"));
 
-        createWith(owner, "{\"name\":\"A\",\"projectType\":\"NEW_BUILD\",\"budget\":-5}")
+        createWith(owner, "{\"name\":\"A\",\"projectType\":\"NEW_BUILD\",\"floors\":1,\"budget\":-5}")
                 .andExpect(status().isBadRequest())
                 .andExpect(code("VALIDATION_FAILED"));
 
