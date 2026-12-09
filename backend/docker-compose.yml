@@ -1,3 +1,5 @@
+# Local Postgres for development. Capped so it can't eat the laptop's memory:
+# at most 512 MB RAM and 1 CPU, with Postgres tuned small to fit inside that.
 services:
   postgres:
     image: postgres:17
@@ -9,6 +11,27 @@ services:
       - "5432:5432"
     volumes:
       - ct-pgdata:/var/lib/postgresql/data
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - effective_cache_size=192MB
+      - -c
+      - max_connections=20
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    shm_size: 128m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ct -d ct"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   ct-pgdata:

@@ -92,6 +92,19 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <!-- Cap the app's memory for local runs (mvn spring-boot:run) -->
+                    <jvmArguments>-Xmx512m -XX:MaxMetaspaceSize=256m</jvmArguments>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- One test JVM, capped, so a test run can't eat the laptop's memory -->
+                    <forkCount>1</forkCount>
+                    <argLine>-Xmx512m -XX:MaxMetaspaceSize=256m</argLine>
+                </configuration>
             </plugin>
         </plugins>
     </build>
