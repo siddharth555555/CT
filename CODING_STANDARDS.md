@@ -48,6 +48,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **Project access** uses `@PreAuthorize("@access.can(#projectId, 'PERMISSION')")` on the controller method. Never hand-roll checks in services.
   - Not a member or linked supplier → **404** (don't reveal the project exists)
   - Linked, but the role lacks the permission → **403**
+- **"Who" rules go in the service.** A permission says what a role may do in general. Rules about which person may act on one record (the stage's own role, the milestone's payee, the side that didn't propose) are checked in the service and fail with `ACCESS_DENIED`.
 - **Permissions in code, mapping in config.** Code checks a `Permission`; which `Role` has it lives in `app_config`.
 - **Suppliers are not members.** Only the `SUPPLIER` role applies to them, and it has no `VIEW_PROJECT`.
 
@@ -109,6 +110,6 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - [ ] Every error goes through `ErrorCode` / `ApiException`
 - [ ] DTO fields and path variables validated
 - [ ] No duplicated helper code; no unused class, DTO or import
-- [ ] `@PreAuthorize` on every project-scoped endpoint
+- [ ] `@PreAuthorize` on every project-scoped endpoint, plus any per-record "who" rule in the service
 - [ ] Tests added; CI green
 - [ ] README + "What's Built" doc updated
