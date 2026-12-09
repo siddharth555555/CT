@@ -71,7 +71,10 @@ curl -fs "$CT_API/health" >/dev/null || fail "Backend didn't answer /health (log
 
 say "Starting the frontend on :5173"
 [ -f "$RUN/frontend.pid" ] && kill "$(cat "$RUN/frontend.pid")" 2>/dev/null || true
-(cd "$ROOT/frontend" && { [ -d node_modules ] || npm ci --silent; })
+if [ ! -d "$ROOT/frontend/node_modules" ]; then
+  echo "Installing frontend packages (first run only)"
+  (cd "$ROOT/frontend" && npm ci > "$RUN/npm-install.log" 2>&1) || { tail -20 "$RUN/npm-install.log"; fail "npm ci failed (log above)"; }
+fi
 (cd "$ROOT/frontend" && nohup npx vite --port 5173 --strictPort > "$RUN/frontend.log" 2>&1 & echo $! > "$RUN/frontend.pid")
 for _ in $(seq 1 30); do curl -fs localhost:5173 >/dev/null 2>&1 && break; sleep 1; done
 
