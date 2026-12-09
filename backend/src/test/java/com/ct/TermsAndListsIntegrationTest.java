@@ -95,7 +95,7 @@ class TermsAndListsIntegrationTest extends ApiTestSupport {
                 .andExpect(code("ACCESS_DENIED"));
         counter(contractor, projectId, civil, "{\"title\":\"Civil work\",\"terms\":\"z\"}")
                 .andExpect(code("INVALID_AGREEMENT_STATE"));
-        agreementAction(owner, projectId, civil, "decline").andExpect(code("INVALID_AGREEMENT_STATE"));
+        agreementAction(contractor, projectId, civil, "decline").andExpect(code("INVALID_AGREEMENT_STATE"));
 
         mvc.perform(get("/projects/{id}/agreements/{aid}/rounds", projectId, civil).header("Authorization", bearer(architect)))
                 .andExpect(jsonPath("$", hasSize(3)))
