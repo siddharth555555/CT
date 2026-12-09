@@ -40,7 +40,16 @@ done
 echo "Java: $JAVA_BIN"
 command -v mvn >/dev/null || fail "Maven not found (brew install maven)"
 command -v docker >/dev/null && docker info >/dev/null 2>&1 || fail "Docker Desktop is not running"
-command -v node >/dev/null || fail "Node.js not found (brew install node@22)"
+# Vite 8 needs Node 22.12+. If the default node is older and nvm is installed, use (or add) Node 22 for this run only.
+node_ok() { command -v node >/dev/null && node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=12)?0:1)'; }
+if ! node_ok && [ -s "$HOME/.nvm/nvm.sh" ]; then
+  . "$HOME/.nvm/nvm.sh"
+  nvm use 22 >/dev/null 2>&1 || nvm install 22 >/dev/null
+fi
+node_ok || fail "Node.js 22.12+ needed, found $(node -v 2>/dev/null || echo none) (brew install node@22, or nvm install 22)"
+echo "Node: $(node -v)"
+# Your ~/.npmrc may hold a token for a private registry; the frontend only needs the public one.
+export NPM_CONFIG_USERCONFIG=/dev/null NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
 
 # Own port, so a Postgres already installed on this machine (usually on 5432) doesn't get in the way.
 export CT_DB_PORT="${CT_DB_PORT:-55432}"
