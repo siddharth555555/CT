@@ -4,6 +4,7 @@
 #   2. starts Postgres (512 MB / 1 CPU cap, see docker-compose.yml) and waits until healthy
 #   3. runs all tests (mvn verify; test JVM capped at 512 MB)
 #   4. starts the app against the real Postgres (512 MB heap), checks /health and a login, stops it
+#   5. lints and builds the frontend (if npm is installed)
 # At the end (pass or fail) the app is stopped and Postgres is shut down; its data is kept.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -53,6 +54,13 @@ LOGIN=$(curl -fs -X POST localhost:8080/auth/login -H 'Content-Type: application
   -d '{"phone":"9876543210","otp":"123456","name":"Local check"}') || fail "Login call failed"
 echo "$LOGIN" | grep -q '"token"' || fail "Login returned no token: $LOGIN"
 echo "Login OK (all migrations ran on real Postgres)"
+
+if command -v npm >/dev/null; then
+  step "Frontend: install, lint, build"
+  (cd ../frontend && npm ci --silent && npm run -s lint && npm run -s build) || fail "Frontend lint or build failed"
+else
+  echo "npm not found; skipping the frontend (install Node 22: brew install node@22)"
+fi
 
 step "Done"
 echo "Tests passed, app runs on Postgres. Stopping everything now."

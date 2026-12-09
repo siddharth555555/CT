@@ -102,7 +102,16 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **Unit tests** for pure logic (config validation, phone normalization).
 - **Assert on `code`,** not on message text, except for validation messages, which are part of the API.
 
-## 11. Checklist before pushing
+## 11. Frontend
+
+- **No UI or state libraries.** React, `fetch` and the small hash router in `hooks.ts`. Add a library only when it removes real code.
+- **One API module.** Every call goes through `api.ts`; types mirror the backend records. Errors arrive as `ApiError` with the backend `code`.
+- **The backend decides.** Buttons follow the backend rules to avoid dead ends, but the server still checks; show its error next to the button.
+- **Shared rules in `rules.ts`, formats in `format.ts`.** No copied logic between screens (same "no duplication" rule as the backend).
+- **One app for phone and desktop.** Same screens; CSS widens the layout at 1024 px. Keyboard focus visible, text contrast WCAG AA.
+- **Lint and build clean.** `npm run lint` with no warnings and `npm run build` pass before pushing.
+
+## 12. Checklist before pushing
 
 - [ ] No new table that a column, an existing table or config could cover
 - [ ] Entities extend `BaseEntity`; migration is a new `V<n>` file with comments
@@ -111,5 +120,5 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - [ ] DTO fields and path variables validated
 - [ ] No duplicated helper code; no unused class, DTO or import
 - [ ] `@PreAuthorize` on every project-scoped endpoint, plus any per-record "who" rule in the service
-- [ ] Tests added; CI green
+- [ ] Tests added; CI green (frontend lint has no warnings)
 - [ ] README + "What's Built" doc updated

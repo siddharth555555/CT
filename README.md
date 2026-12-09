@@ -7,7 +7,7 @@ A tracker that links homeowners, contractors, material dealers, architects and e
 | Folder | What it is | Stack |
 | --- | --- | --- |
 | `backend/` | API and WhatsApp integration | Java 21, Spring Boot 4.1, Maven |
-| `frontend/` | Owner web dashboard | React 19, TypeScript, Vite |
+| `frontend/` | Web app: phone screens and desktop dashboard | React 19, TypeScript, Vite |
 
 ## Backend
 
@@ -24,7 +24,8 @@ mvn verify                                             # build and test (uses in
 Environment variables: `APP_JWT_SECRET` (required, 32+ chars), `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE` (default 5).
 
 **One command to check everything locally:** `./backend/local-check.sh`. It starts Postgres, runs all tests,
-then starts the app on real Postgres, checks `/health` and a login, and stops everything (Postgres included) at the end.
+then starts the app on real Postgres, checks `/health` and a login, lints and builds the frontend, and stops everything
+(Postgres included) at the end.
 
 **Memory caps for local runs:** Postgres container 512 MB / 1 CPU (`docker-compose.yml`), Maven 512 MB
 (`.mvn/jvm.config`), test JVM 512 MB and `spring-boot:run` app 512 MB (`pom.xml`). Stop Postgres with
@@ -136,15 +137,32 @@ Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_
 
 ## Frontend
 
-Requires Node.js 22+.
+Requires Node.js 22+. No UI libraries: React, `fetch` and a small hash router.
 
 ```bash
 cd frontend
 npm install
-npm run dev     # dev server at http://localhost:5173
+npm run dev     # http://localhost:5173 ; /api/* is proxied to the backend on :8080 (set CT_API to change)
 npm run build   # production build into dist/
 npm run lint
 ```
+
+To use it: start the backend (above), run `npm run dev`, log in with any mobile number and OTP `123456`.
+The layout is one app: phone screens below 1024 px, sidebar + dashboard above.
+
+| Route | Screen | Backend calls |
+| --- | --- | --- |
+| `#/` | Your sites; record a new site | `GET/POST /projects` |
+| `#/p/:id` | Overview: building section by floor, "Needs you", money, people (desktop adds stock, payment terms, recent payments) | project, stages, milestones, orders, members, suppliers, stock, payments |
+| `#/p/:id/stages[/:stageId]` | Stage plan; one stage with its gates (sign-off, wait days), start / sign off / mark done | `GET/PUT /stages`, `POST /sign-off` |
+| `#/p/:id/orders[/:orderId]` | Stock and orders; place an order; per line record delivery, confirm or dispute; record a payment | orders, stock, payments |
+| `#/p/:id/money` | Payment terms: propose, agree / decline, ask, approve / reject, pay; ledger | milestones, payments |
+| `#/supplier` | Supplier's own orders across sites; accept or turn down; record deliveries | `GET /me/supplier`, orders |
+
+Code layout (`frontend/src`): `api.ts` (all endpoints and types, one error type carrying the backend `code`),
+`format.ts` (₹ and date formats, names for codes), `rules.ts` (stage readiness, who answers terms, "Needs you"),
+`hooks.ts` (route, load, action), `ui.tsx` (page frame, tabs, building section), `screens/` (one file per screen).
+Buttons follow the backend rules, but the backend still decides; its error message is shown next to the button.
 
 ## CI
 
@@ -152,4 +170,5 @@ GitHub Actions builds and tests both apps on every push to `main` and on pull re
 
 ## Status
 
-Step 3: dummy-OTP login, JWT auth and config-driven project roles in the backend; frontend is the Vite starter. Features get added step by step.
+Backend: login, projects, suppliers, stage plan with gates, agreed payment terms, orders with deliveries and bills, payments.
+Frontend: every built backend feature has a screen (phone + desktop). Features get added step by step.
