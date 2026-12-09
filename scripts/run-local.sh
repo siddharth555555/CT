@@ -29,7 +29,15 @@ if [ "${1:-start}" = "stop" ]; then
 fi
 
 say "Checking tools"
-command -v java >/dev/null || fail "Java 21 not found (brew install openjdk@21)"
+# The java on PATH may be older than 21 even when Maven builds with 21, so pick a 21+ runtime explicitly.
+JAVA_BIN=""
+for home in "${JAVA_HOME:-}" "$(/usr/libexec/java_home -v 21+ 2>/dev/null || true)"; do
+  [ -n "$home" ] && [ -x "$home/bin/java" ] || continue
+  ver=$("$home/bin/java" -version 2>&1 | awk -F'"' '/version/ {split($2, v, "."); print v[1]}')
+  [ "${ver:-0}" -ge 21 ] && { JAVA_BIN="$home/bin/java"; break; }
+done
+[ -n "$JAVA_BIN" ] || fail "Java 21+ not found (brew install openjdk@21, then set JAVA_HOME)"
+echo "Java: $JAVA_BIN"
 command -v mvn >/dev/null || fail "Maven not found (brew install maven)"
 command -v docker >/dev/null && docker info >/dev/null 2>&1 || fail "Docker Desktop is not running"
 command -v node >/dev/null || fail "Node.js not found (brew install node@22)"
@@ -45,7 +53,7 @@ say "Starting the backend on :8080 (heap 512 MB)"
 [ -f "$RUN/backend.pid" ] && kill "$(cat "$RUN/backend.pid")" 2>/dev/null || true
 # A fixed local secret keeps you logged in across restarts. Never use it anywhere else.
 export APP_JWT_SECRET="${APP_JWT_SECRET:-ct-local-only-secret-0123456789abcdef0123456789}"
-nohup java -Xmx512m -XX:MaxMetaspaceSize=256m -jar "$JAR" > "$RUN/backend.log" 2>&1 &
+nohup "$JAVA_BIN" -Xmx512m -XX:MaxMetaspaceSize=256m -jar "$JAR" > "$RUN/backend.log" 2>&1 &
 echo $! > "$RUN/backend.pid"
 for _ in $(seq 1 90); do
   curl -fs localhost:8080/health >/dev/null 2>&1 && break
