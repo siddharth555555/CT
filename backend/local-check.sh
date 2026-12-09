@@ -4,7 +4,7 @@
 #   2. starts Postgres (512 MB / 1 CPU cap, see docker-compose.yml) and waits until healthy
 #   3. runs all tests (mvn verify; test JVM capped at 512 MB)
 #   4. starts the app against the real Postgres (512 MB heap), checks /health and a login, stops it
-# Postgres is left running; stop it with: docker compose down
+# At the end (pass or fail) the app is stopped and Postgres is shut down; its data is kept.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -20,6 +20,14 @@ command -v docker >/dev/null || fail "Docker not found. Install Docker Desktop a
 docker info >/dev/null 2>&1 || fail "Docker is installed but not running. Start Docker Desktop"
 echo "Java $JAVA_MAJOR, $(mvn -v | head -1), $(docker --version)"
 
+APP_PID=""
+cleanup() {
+  [ -n "$APP_PID" ] && kill "$APP_PID" 2>/dev/null || true
+  step "Stopping Postgres"
+  docker compose down || true
+}
+trap cleanup EXIT
+
 step "Starting Postgres (capped at 512 MB RAM, 1 CPU)"
 docker compose up -d --wait
 docker stats --no-stream --format 'Container {{.Name}}: {{.MemUsage}}' "$(docker compose ps -q postgres)"
@@ -33,7 +41,6 @@ export APP_JWT_SECRET="${APP_JWT_SECRET:-local-dev-secret-$(date +%s)-0123456789
 JAR=$(ls target/ct-*.jar | grep -v plain | head -1)
 java -Xmx512m -XX:MaxMetaspaceSize=256m -jar "$JAR" > target/local-app.log 2>&1 &
 APP_PID=$!
-trap 'kill $APP_PID 2>/dev/null || true' EXIT
 
 for _ in $(seq 1 60); do
   curl -fs localhost:8080/health >/dev/null 2>&1 && break
@@ -48,5 +55,5 @@ echo "$LOGIN" | grep -q '"token"' || fail "Login returned no token: $LOGIN"
 echo "Login OK (all migrations ran on real Postgres)"
 
 step "Done"
-echo "Tests passed, app runs on Postgres. Postgres is still up: 'docker compose down' to stop it."
+echo "Tests passed, app runs on Postgres. Stopping everything now."
 echo "App log: backend/target/local-app.log"

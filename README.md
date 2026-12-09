@@ -24,7 +24,7 @@ mvn verify                                             # build and test (uses in
 Environment variables: `APP_JWT_SECRET` (required, 32+ chars), `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE` (default 5).
 
 **One command to check everything locally:** `./backend/local-check.sh`. It starts Postgres, runs all tests,
-then starts the app on real Postgres and checks `/health` and a login.
+then starts the app on real Postgres, checks `/health` and a login, and stops everything (Postgres included) at the end.
 
 **Memory caps for local runs:** Postgres container 512 MB / 1 CPU (`docker-compose.yml`), Maven 512 MB
 (`.mvn/jvm.config`), test JVM 512 MB and `spring-boot:run` app 512 MB (`pom.xml`). Stop Postgres with
