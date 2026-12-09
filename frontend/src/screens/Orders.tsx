@@ -1,17 +1,30 @@
-/** Stock on site (from order lines) and every order, newest first, with a form to place one. */
+/** Stock on site (from order lines), then orders filtered and paged on the server, and a form to place one. */
 import { useState, type FormEvent } from 'react'
-import { api, type ProjectSupplier, type Role } from '../api'
-import { go, useAction, useLoad } from '../hooks'
+import { api, type OrderStatus, type ProjectSupplier, type Role } from '../api'
+import { go, useAction, useLoad, usePaged } from '../hooks'
+import { FilterBar, MoreButton } from '../filters'
+import { filterKey, listQuery, type FilterSpec } from '../listing'
 import { itemName, orderStatusName, unitName, units, qty, rupees } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 
-export default function Orders({ projectId, role }: { projectId: number; role: Role; me: number }) {
+const statuses: OrderStatus[] = ['PLACED', 'ACCEPTED', 'PARTLY_DELIVERED', 'DELIVERED', 'REJECTED', 'CANCELLED']
+
+export default function Orders({ projectId, role, query }: { projectId: number; role: Role; me: number; query: URLSearchParams }) {
   const { data, error } = useLoad(
-    () => Promise.all([api.stock(projectId), api.orders(projectId), api.suppliers(projectId).catch(() => [])]),
+    () => Promise.all([api.stock(projectId), api.suppliers(projectId).catch(() => [])]),
     `orders-${projectId}`)
+  const spec: FilterSpec = {
+    search: 'Search order no., supplier or item',
+    toggles: [{ key: 'unchecked', label: 'Needs a check' }],
+    statuses: statuses.map((s) => ({ value: s, label: orderStatusName[s] })),
+    selects: [{ key: 'supplierId', label: 'Supplier', options: (data?.[1] ?? []).map((s) => ({ value: String(s.supplierId), label: s.name ?? s.phone })) }],
+    dates: 'Placed', sort: true,
+  }
+  const list = usePaged((page) => api.orders(projectId, { ...listQuery(spec, query), page }), `orders-${projectId}-${filterKey(spec, query)}`)
 
   if (!data) return <Loading error={error} />
-  const [stock, orders, suppliers] = data
+  const [stock, suppliers] = data
+  const orders = list.items
   const canOrder = role !== 'VIEWER' && role !== 'SUPPLIER'
 
   return (
@@ -35,8 +48,10 @@ export default function Orders({ projectId, role }: { projectId: number; role: R
 
       <section aria-labelledby="orders">
         <h2 id="orders">Orders</h2>
-        {orders.length === 0 ? <p className="muted">No orders yet.</p> : (
-          <ul className="list">
+        <FilterBar spec={spec} query={query} noun="orders" total={list.total} loading={list.loading} />
+        <ErrorText error={list.error} />
+        {orders.length === 0 ? (list.loading ? null : <p className="muted" style={{ marginTop: 12 }}>No orders match.</p>) : (
+          <ul className="list" style={{ marginTop: 12 }}>
             {orders.map((o) => {
               const unchecked = o.lines.some((l) => l.deliveryStatus === 'RECORDED')
               return (
@@ -57,6 +72,7 @@ export default function Orders({ projectId, role }: { projectId: number; role: R
             })}
           </ul>
         )}
+        <MoreButton shown={orders.length} total={list.total} loading={list.loading} onMore={list.loadMore} />
       </section>
 
       {canOrder && <PlaceOrder projectId={projectId} suppliers={suppliers} />}

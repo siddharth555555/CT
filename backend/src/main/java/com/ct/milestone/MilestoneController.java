@@ -86,6 +86,12 @@ public class MilestoneController {
         return milestoneService.list(projectId, params, status, payeeUserId, waiting);
     }
 
+    @GetMapping("/{milestoneId}")
+    @PreAuthorize("@access.can(#projectId, 'VIEW_PROJECT')")
+    public MilestoneResponse get(@PathVariable @Positive Long projectId, @PathVariable @Positive Long milestoneId) {
+        return milestoneService.get(projectId, milestoneId);
+    }
+
     /** Every round, first to last. */
     @GetMapping("/{milestoneId}/rounds")
     @PreAuthorize("@access.can(#projectId, 'VIEW_PROJECT')")

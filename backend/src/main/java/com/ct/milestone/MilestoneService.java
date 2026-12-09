@@ -150,6 +150,13 @@ public class MilestoneService {
                 paymentService.forMilestone(m, paid.getOrDefault(m.getId(), BigDecimal.ZERO))));
     }
 
+    /** One milestone with what's been paid against it. */
+    @Transactional(readOnly = true)
+    public MilestoneResponse get(Long projectId, Long milestoneId) {
+        Milestone milestone = milestones.getOrThrow(milestoneId, projectId);
+        return MilestoneResponse.from(milestone, paymentService.forMilestone(milestone));
+    }
+
     /** Every round of one milestone, first to last. */
     @Transactional(readOnly = true)
     public List<TermsRoundResponse> rounds(Long projectId, Long milestoneId) {

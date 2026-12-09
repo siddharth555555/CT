@@ -1,139 +1,205 @@
 /**
- * Payment terms (milestones) and the ledger. Terms are agreed between the owner and the payee:
- * one side proposes, the other agrees or declines; the payee asks when the work is done and an owner
- * approves or rejects. Payments against terms are recorded here; order payments on the order.
+ * Money, in three views: agreements (contracts negotiated in rounds), payment terms (milestones, also
+ * negotiated, then asked for and approved) and the ledger. Each view is a server-filtered, paged list.
  */
 import { useState, type FormEvent } from 'react'
-import { api, type Member, type Milestone, type Role, type Stage } from '../api'
-import { useAction, useLoad } from '../hooks'
-import { day, milestoneStatusName, modeName, paymentModes, rupees, stageName, todayIso } from '../format'
-import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
-import { canAnswerTerms } from '../rules'
+import { api, type Agreement, type Member, type Milestone, type Role, type Stage } from '../api'
+import { go, useAction, useLoad, usePaged } from '../hooks'
+import { agreementStatusName, day, milestoneStatusName, modeName, paymentModes, rupees, stageName } from '../format'
+import { FilterBar, MoreButton } from '../filters'
+import { filterKey, listQuery, type FilterSpec } from '../listing'
+import { ErrorText, Page, ProjectTabs } from '../ui'
+import { turnOf } from '../rules'
 
-interface Ctx { projectId: number; role: Role; me: number }
+interface Ctx { projectId: number; role: Role; me: number; query: URLSearchParams }
+type View = 'agreements' | 'terms' | 'ledger'
 
-export default function Money({ projectId, role, me }: Ctx) {
-  const { data, error, reload } = useLoad(() => Promise.all([
-    api.milestones(projectId), api.payments(projectId).catch(() => []), api.members(projectId), api.stages(projectId),
-  ]), `money-${projectId}`)
+export default function Money(ctx: Ctx) {
+  const { projectId, query } = ctx
+  const view = (query.get('view') as View) || 'agreements'
+  const people = useLoad(() => Promise.all([api.members(projectId), api.stages(projectId)]), `money-people-${projectId}`)
 
-  if (!data) return <Loading error={error} />
-  const [milestones, payments, members, stages] = data
-  const total = payments.reduce((sum, p) => sum + p.amount, 0)
-
+  const segments: [View, string][] = [['agreements', 'Agreements'], ['terms', 'Payment terms'], ['ledger', 'Ledger']]
   return (
-    <Page back={{ href: `#/p/${projectId}`, label: 'Overview' }} title="Money" sub={`${rupees(total)} paid so far`}
+    <Page back={{ href: `#/p/${projectId}`, label: 'Overview' }} title="Money"
       tabs={<ProjectTabs projectId={projectId} current="money" />}>
-      <section aria-labelledby="terms">
-        <h2 id="terms">Payment terms</h2>
-        {milestones.length === 0 && <p className="muted">No terms yet. Terms are proposed by one side and agreed by the other.</p>}
-        <div className="stack" style={{ gap: 12 }}>
-          {milestones.map((m) => <Terms key={m.id} projectId={projectId} m={m} me={me} role={role} onChanged={reload} />)}
-        </div>
-        {role !== 'VIEWER' && role !== 'SUPPLIER' && <Propose projectId={projectId} me={me} role={role} members={members} stages={stages} onSaved={reload} />}
-      </section>
-
-      <section aria-labelledby="ledger">
-        <h2 id="ledger">Ledger</h2>
-        {payments.length === 0 ? <p className="muted">No payments recorded.</p> : (
-          <div className="table-box">
-            <table className="t num">
-              <thead><tr><th scope="col">Date</th><th scope="col">For</th><th scope="col">Mode</th><th scope="col" className="r">Amount</th></tr></thead>
-              <tbody>
-                {payments.map((p) => (
-                  <tr key={p.id}><td>{day(p.paidOn)}</td>
-                    <td>{p.orderId ? <a href={`#/p/${projectId}/orders/${p.orderId}`}>Order {p.orderId}</a> : milestones.find((m) => m.id === p.milestoneId)?.title}</td>
-                    <td>{modeName(p.mode)}</td><td className="r">{rupees(p.amount)}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <nav className="segments" aria-label="Money views">
+        {segments.map(([key, label]) => (
+          <a key={key} href={`#/p/${projectId}/money?view=${key}`} aria-current={key === view ? 'page' : undefined}>{label}</a>
+        ))}
+      </nav>
+      {!people.data ? <InlineLoading error={people.error} /> : view === 'ledger' ? <Ledger {...ctx} />
+        : view === 'terms' ? <TermsList {...ctx} members={people.data[0]} stages={people.data[1]} />
+          : <Agreements {...ctx} members={people.data[0]} />}
     </Page>
   )
 }
 
-function Terms({ projectId, m, me, role, onChanged }: { projectId: number; m: Milestone; me: number; role: Role; onChanged: () => void }) {
-  const action = useAction()
-  const act = (a: 'accept' | 'decline' | 'request' | 'approve' | 'reject') => void action.run(() => api.milestoneAction(projectId, m.id, a), onChanged)
-  const answer = m.status === 'PROPOSED' && canAnswerTerms(m, me, role)
-  const payable = m.status !== 'PROPOSED' && m.status !== 'DECLINED' && m.money?.status !== 'PAID'
+function InlineLoading({ error }: { error?: string }) {
+  return error ? <ErrorText error={error} /> : <p className="muted" aria-live="polite">Loading…</p>
+}
+
+/** Members who can be the other side of terms: anyone working on the site except owners and viewers. */
+const partyOptions = (members: Member[]) =>
+  members.filter((m) => m.role !== 'OWNER' && m.role !== 'VIEWER').map((m) => ({ value: String(m.userId), label: m.name ?? m.phone }))
+
+// ---------- agreements ----------
+
+function Agreements({ projectId, role, me, query, members }: Ctx & { members: Member[] }) {
+  const spec: FilterSpec = {
+    search: 'Search title or terms',
+    toggles: [{ key: 'waiting', label: 'Waiting for me' }],
+    statuses: (['PROPOSED', 'AGREED', 'DECLINED', 'WITHDRAWN'] as const).map((v) => ({ value: v, label: agreementStatusName[v] })),
+    selects: [{ key: 'partyUserId', label: 'With', options: partyOptions(members) }],
+    dates: 'Proposed', sort: true,
+  }
+  const list = usePaged((page) => api.agreements(projectId, { ...listQuery(spec, query), page }), `ag-${projectId}-${filterKey(spec, query)}`)
 
   return (
-    <article className={`panel stack ${answer || (m.status === 'REQUESTED' && role === 'OWNER') ? 'callout' : ''}`}>
-      <div className="row"><h3>{m.title}</h3><span className="num" style={{ fontWeight: 600 }}>{rupees(m.amount)}</span></div>
-      <p className="small muted">To {m.payeeName}{m.stageCode ? `, when ${stageName({ stageCode: m.stageCode, floor: m.stageFloor }).toLowerCase()} is done` : ''}.</p>
-      <p className={`small ${m.status === 'PROPOSED' || m.status === 'REQUESTED' ? 'waiting' : m.status === 'APPROVED' ? 'good' : ''}`}>
-        {milestoneStatusName[m.status]}{m.money && m.money.paid > 0 ? `. Paid ${rupees(m.money.paid)} of ${rupees(m.amount)}` : ''}{m.decisionNote ? `. Note: ${m.decisionNote}` : ''}
-      </p>
-      {answer && (
-        <div className="btns">
-          <button className="btn" type="button" disabled={action.busy} onClick={() => act('accept')}>Agree to terms</button>
-          <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act('decline')}>Decline</button>
-        </div>
-      )}
-      {m.status === 'AGREED' && m.payeeUserId === me && (
-        <button className="btn" type="button" disabled={action.busy} onClick={() => act('request')}>Ask for this payment</button>
-      )}
-      {m.status === 'REQUESTED' && role === 'OWNER' && (
-        <div className="btns">
-          <button className="btn" type="button" disabled={action.busy} onClick={() => act('approve')}>Approve</button>
-          <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act('reject')}>Reject</button>
-        </div>
-      )}
-      <ErrorText error={action.error} />
-      {payable && role === 'OWNER' && <PayTerms projectId={projectId} m={m} onSaved={onChanged} />}
-    </article>
+    <section aria-label="Agreements" className="stack" style={{ gap: 14 }}>
+      <FilterBar spec={spec} query={query} noun="agreements" total={list.total} loading={list.loading} />
+      <ErrorText error={list.error} />
+      {!list.loading && list.items.length === 0 && <p className="muted">No agreements match.</p>}
+      <ul className="list">
+        {list.items.map((a) => <AgreementRow key={a.id} a={a} projectId={projectId} me={me} role={role} />)}
+      </ul>
+      <MoreButton shown={list.items.length} total={list.total} loading={list.loading} onMore={list.loadMore} />
+      {role !== 'VIEWER' && role !== 'SUPPLIER' && <ProposeAgreement projectId={projectId} me={me} role={role} members={members} />}
+    </section>
   )
 }
 
-/** Owner records money paid against agreed terms (advance before approval, final once approved). */
-function PayTerms({ projectId, m, onSaved }: { projectId: number; m: Milestone; onSaved: () => void }) {
-  const [amount, setAmount] = useState(String(m.money?.balance ?? m.amount))
-  const [mode, setMode] = useState(paymentModes[0][0])
+function AgreementRow({ a, projectId, me, role }: { a: Agreement; projectId: number; me: number; role: Role }) {
+  const turn = turnOf(a, a.status === 'PROPOSED', a.partyUserId, me, role)
+  return (
+    <li>
+      <a className="item" href={`#/p/${projectId}/agreements/${a.id}`} style={{ justifyContent: 'space-between' }}>
+        <span>
+          <strong>{a.title}</strong>
+          <span className="small muted">With {a.partyName ?? 'a member'}. Round {a.roundNo}, proposed {day(a.createdAt)}.</span>
+          {turn.answering && <span className="small waiting" style={{ display: 'block' }}>Your answer is needed</span>}
+        </span>
+        <span className="small num" style={{ textAlign: 'right' }}>
+          {agreementStatusName[a.status]}{a.amount != null && <><br />{rupees(a.amount)}</>}
+        </span>
+      </a>
+    </li>
+  )
+}
+
+/** Round 1 of an agreement. An owner chooses the other party; anyone else proposes with the owner. */
+function ProposeAgreement({ projectId, me, role, members }: { projectId: number; me: number; role: Role; members: Member[] }) {
+  const [party, setParty] = useState(role === 'OWNER' ? '' : String(me))
+  const [title, setTitle] = useState('')
+  const [amount, setAmount] = useState('')
+  const [terms, setTerms] = useState('')
   const action = useAction()
-  const kind = m.status !== 'APPROVED' ? 'ADVANCE' : Number(amount) >= (m.money?.balance ?? m.amount) ? 'FINAL' : 'PART'
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    void action.run(() => api.recordPayment(projectId, { milestoneId: m.id, amount: Number(amount), mode, kind, paidOn: todayIso() }), onSaved)
+    void action.run(async () => {
+      const a = await api.proposeAgreement(projectId, { partyUserId: Number(party), title: title.trim(), terms, amount: amount ? Number(amount) : undefined })
+      go(`/p/${projectId}/agreements/${a.id}`)
+    })
   }
+
   return (
-    <details>
-      <summary>Record a payment</summary>
+    <details className="panel">
+      <summary>Propose an agreement</summary>
       <form className="form" onSubmit={submit}>
-        <div className="pair">
-          <label>Amount (₹)<input type="number" min={1} step="any" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-          <label>Paid by<select value={mode} onChange={(e) => setMode(e.target.value)}>{paymentModes.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</select></label>
-        </div>
-        <button className="btn" type="submit" disabled={action.busy}>Save payment</button>
+        {role === 'OWNER' && (
+          <label>With
+            <select required value={party} onChange={(e) => setParty(e.target.value)}>
+              <option value="">Choose</option>
+              {partyOptions(members).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+        )}
+        <label>Title<input required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Civil work, labour and material" /></label>
+        <label>Total value (₹)<span className="hint">Optional</span>
+          <input type="number" min={1} step="any" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </label>
+        <label>Terms<span className="hint">Scope, materials, timeline, penalties. One point per line reads best.</span>
+          <textarea required maxLength={10000} value={terms} onChange={(e) => setTerms(e.target.value)} />
+        </label>
+        <button className="btn" type="submit" disabled={action.busy}>Send to the other side</button>
         <ErrorText error={action.error} />
       </form>
     </details>
   )
 }
 
-/** Propose terms. An owner picks the payee; anyone else proposes terms for themselves. */
-function Propose({ projectId, me, role, members, stages, onSaved }: {
-  projectId: number; me: number; role: Role; members: Member[]; stages: Stage[]; onSaved: () => void
-}) {
-  const payees = members.filter((m) => m.role !== 'OWNER' && m.role !== 'VIEWER')
+// ---------- payment terms ----------
+
+function TermsList({ projectId, role, me, query, members, stages }: Ctx & { members: Member[]; stages: Stage[] }) {
+  const spec: FilterSpec = {
+    search: 'Search title or terms',
+    toggles: [{ key: 'waiting', label: 'Waiting for me' }],
+    statuses: (['PROPOSED', 'AGREED', 'REQUESTED', 'APPROVED', 'REJECTED', 'DECLINED', 'WITHDRAWN'] as const)
+      .map((v) => ({ value: v, label: milestoneStatusName[v] })),
+    selects: [{ key: 'payeeUserId', label: 'Paid to', options: partyOptions(members) }],
+    dates: 'Proposed', sort: true,
+  }
+  const list = usePaged((page) => api.milestones(projectId, { ...listQuery(spec, query), page }), `ms-${projectId}-${filterKey(spec, query)}`)
+
+  return (
+    <section aria-label="Payment terms" className="stack" style={{ gap: 14 }}>
+      <FilterBar spec={spec} query={query} noun="payment terms" total={list.total} loading={list.loading} />
+      <ErrorText error={list.error} />
+      {!list.loading && list.items.length === 0 && <p className="muted">No payment terms match.</p>}
+      <ul className="list">
+        {list.items.map((m) => <TermsRow key={m.id} m={m} projectId={projectId} me={me} role={role} />)}
+      </ul>
+      <MoreButton shown={list.items.length} total={list.total} loading={list.loading} onMore={list.loadMore} />
+      {role !== 'VIEWER' && role !== 'SUPPLIER' && <ProposeTerms projectId={projectId} me={me} role={role} members={members} stages={stages} />}
+    </section>
+  )
+}
+
+function TermsRow({ m, projectId, me, role }: { m: Milestone; projectId: number; me: number; role: Role }) {
+  const turn = turnOf(m, m.status === 'PROPOSED', m.payeeUserId, me, role)
+  const next = m.status === 'REQUESTED' && role === 'OWNER' ? 'Approve or reject the payment request'
+    : m.status === 'AGREED' && m.payeeUserId === me ? 'You can ask for this payment'
+      : turn.answering ? 'Your answer is needed' : ''
+  return (
+    <li>
+      <a className="item" href={`#/p/${projectId}/terms/${m.id}`} style={{ justifyContent: 'space-between' }}>
+        <span>
+          <strong>{m.title}</strong>
+          <span className="small muted">To {m.payeeName ?? 'a member'}{m.stageCode ? `, when ${stageName({ stageCode: m.stageCode, floor: m.stageFloor }).toLowerCase()} is done` : ''}. Round {m.roundNo}.</span>
+          {next && <span className="small waiting" style={{ display: 'block' }}>{next}</span>}
+        </span>
+        <span className="small num" style={{ textAlign: 'right' }}>
+          {rupees(m.amount)}<br />{milestoneStatusName[m.status]}
+          {m.money && m.money.paid > 0 ? <><br />Paid {rupees(m.money.paid)}</> : null}
+        </span>
+      </a>
+    </li>
+  )
+}
+
+/** Round 1 of payment terms. An owner picks the payee; anyone else proposes terms for themselves. */
+function ProposeTerms({ projectId, me, role, members, stages }: { projectId: number; me: number; role: Role; members: Member[]; stages: Stage[] }) {
+  const [payee, setPayee] = useState(role === 'OWNER' ? '' : String(me))
   const [title, setTitle] = useState('')
   const [amount, setAmount] = useState('')
-  const [payee, setPayee] = useState<number | ''>(role === 'OWNER' ? '' : me)
-  const [stageId, setStageId] = useState<number | ''>('')
+  const [stageId, setStageId] = useState('')
+  const [terms, setTerms] = useState('')
   const action = useAction()
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (payee === '') return
-    void action.run(() => api.proposeMilestone(projectId, { title: title.trim(), amount: Number(amount), payeeUserId: payee, stageId: stageId === '' ? undefined : stageId }),
-      () => { setTitle(''); setAmount(''); setStageId(''); onSaved() })
+    void action.run(async () => {
+      const m = await api.proposeMilestone(projectId, {
+        title: title.trim(), amount: Number(amount), payeeUserId: Number(payee),
+        stageId: stageId ? Number(stageId) : undefined, terms: terms.trim() || undefined,
+      })
+      go(`/p/${projectId}/terms/${m.id}`)
+    })
   }
 
   return (
-    <details className="panel" style={{ marginTop: 12 }}>
+    <details className="panel">
       <summary>Propose payment terms</summary>
       <form className="form" onSubmit={submit}>
         <label>What for<input required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ground-floor slab" /></label>
@@ -141,22 +207,62 @@ function Propose({ projectId, me, role, members, stages, onSaved }: {
           <label>Amount (₹)<input type="number" min={1} step="any" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
           {role === 'OWNER' && (
             <label>Paid to
-              <select required value={payee} onChange={(e) => setPayee(e.target.value ? Number(e.target.value) : '')}>
+              <select required value={payee} onChange={(e) => setPayee(e.target.value)}>
                 <option value="">Choose</option>
-                {payees.map((m) => <option key={m.userId} value={m.userId}>{m.name ?? m.phone}</option>)}
+                {partyOptions(members).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </label>
           )}
         </div>
         <label>When this stage is done<span className="hint">Optional</span>
-          <select value={stageId} onChange={(e) => setStageId(e.target.value ? Number(e.target.value) : '')}>
+          <select value={stageId} onChange={(e) => setStageId(e.target.value)}>
             <option value="">Not tied to a stage</option>
             {stages.map((s) => <option key={s.id} value={s.id}>{stageName(s)}</option>)}
           </select>
+        </label>
+        <label>Terms<span className="hint">Optional: what the payment covers, conditions</span>
+          <textarea maxLength={10000} value={terms} onChange={(e) => setTerms(e.target.value)} style={{ minHeight: 100 }} />
         </label>
         <button className="btn" type="submit" disabled={action.busy}>Send to the other side</button>
         <ErrorText error={action.error} />
       </form>
     </details>
+  )
+}
+
+// ---------- ledger ----------
+
+function Ledger({ projectId, query }: Ctx) {
+  const spec: FilterSpec = {
+    search: 'Search reference, note or order no.',
+    statuses: [{ value: 'ADVANCE', label: 'Advance' }, { value: 'PART', label: 'Part' }, { value: 'FINAL', label: 'Final' }],
+    statusKey: 'kind',
+    selects: [{ key: 'mode', label: 'Paid by', options: paymentModes.map(([value, label]) => ({ value, label })) }],
+    dates: 'Paid', sort: true,
+  }
+  const list = usePaged((page) => api.payments(projectId, { ...listQuery(spec, query), page }), `pay-${projectId}-${filterKey(spec, query)}`)
+
+  return (
+    <section aria-label="Ledger" className="stack" style={{ gap: 14 }}>
+      <FilterBar spec={spec} query={query} noun="payments" total={list.total} sum={list.sum} loading={list.loading} />
+      <ErrorText error={list.error} />
+      {!list.loading && list.items.length === 0 ? <p className="muted">No payments match.</p> : (
+        <div className="table-box">
+          <table className="t num">
+            <thead><tr><th scope="col">Date</th><th scope="col">For</th><th scope="col">Mode</th><th scope="col">Kind</th><th scope="col" className="r">Amount</th></tr></thead>
+            <tbody>
+              {list.items.map((p) => (
+                <tr key={p.id}><td>{day(p.paidOn)}</td>
+                  <td>{p.orderId ? <a href={`#/p/${projectId}/orders/${p.orderId}`}>Order {p.orderId}</a>
+                    : <a href={`#/p/${projectId}/terms/${p.milestoneId}`}>Payment terms</a>}
+                    {p.reference && <span className="small muted" style={{ display: 'block' }}>{p.reference}</span>}</td>
+                  <td>{modeName(p.mode)}</td><td>{p.kind.charAt(0) + p.kind.slice(1).toLowerCase()}</td><td className="r">{rupees(p.amount)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <MoreButton shown={list.items.length} total={list.total} loading={list.loading} onMore={list.loadMore} />
+    </section>
   )
 }

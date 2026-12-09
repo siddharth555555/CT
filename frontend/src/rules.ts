@@ -1,16 +1,69 @@
-/** Business rules the screens share: stage readiness, who answers terms, and the "Needs you" list. */
-import type { Milestone, Order, Role, Stage } from './api'
-import { addDays, day, itemName, qty, rupees, stageName, todayIso, unitName } from './format'
+/** Business rules the screens share: stage readiness, whose turn it is on terms, round diffs, and the "Needs you" list. */
+import type { Agreement, Member, Milestone, Negotiated, Order, Role, Stage } from './api'
+import { addDays, day, itemName, qty, roleName, rupees, stageName, todayIso, unitName } from './format'
 
 /** Day the stage may be marked done (start + wait days), or null if it has no wait. */
 export function readyOn(s: Stage): string | null {
   return s.waitDays > 0 && s.startedOn ? addDays(s.startedOn, s.waitDays) : null
 }
 
-/** Terms are answered by the other side: an owner if the payee proposed, else the payee. */
-export function canAnswerTerms(m: Milestone, me: number, role: Role): boolean {
-  return m.proposedBy === m.payeeUserId ? role === 'OWNER' : m.payeeUserId === me
+/** Where a negotiation stands for the signed-in person. */
+export interface Turn {
+  open: boolean
+  /** The caller answers the current round (accept, decline, send changes). */
+  answering: boolean
+  /** The caller sent the current round (may withdraw). */
+  sending: boolean
 }
+
+/**
+ * An owner answers rounds the party sent; the party answers rounds the owner side sent.
+ * `open` is true while the current round waits for an answer.
+ */
+export function turnOf(n: Negotiated, open: boolean, partyUserId: number, me: number, role: Role): Turn {
+  const byParty = n.proposedBy === partyUserId
+  const owner = role === 'OWNER'
+  return {
+    open,
+    answering: open && (byParty ? owner : partyUserId === me),
+    sending: open && (byParty ? partyUserId === me : owner),
+  }
+}
+
+/** "Siddharth (owner)" for a user id, from the project's members. */
+export function personName(members: Member[], userId: number | null): string {
+  const m = members.find((x) => x.userId === userId)
+  if (!m) return 'Someone who has left'
+  return `${m.name ?? m.phone} (${roleName[m.role].toLowerCase()})`
+}
+
+export type Line = { kind: 'same' | 'add' | 'del'; text: string }
+
+/** Line-by-line difference (longest common subsequence): what was removed and added. */
+export function diffLines(before: string, after: string): Line[] {
+  const a = before.split('\n')
+  const b = after.split('\n')
+  const n = a.length
+  const m = b.length
+  const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0))
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1])
+    }
+  }
+  const out: Line[] = []
+  let i = 0
+  let j = 0
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { out.push({ kind: 'same', text: a[i] }); i++; j++ }
+    else if (lcs[i + 1][j] >= lcs[i][j + 1]) { out.push({ kind: 'del', text: a[i] }); i++ }
+    else { out.push({ kind: 'add', text: b[j] }); j++ }
+  }
+  while (i < n) out.push({ kind: 'del', text: a[i++] })
+  while (j < m) out.push({ kind: 'add', text: b[j++] })
+  return out
+}
+
 
 export interface Need { key: string; href: string; title: string; detail: string; waiting: boolean }
 
@@ -20,8 +73,10 @@ export interface Need { key: string; href: string; title: string; detail: string
  */
 export function needsFor(input: {
   projectId: number; me: number; role: Role; stages: Stage[]; milestones: Milestone[]; orders: Order[]
+  /** Agreements already filtered to those waiting for the caller's answer. */
+  agreements: Agreement[]
 }): Need[] {
-  const { projectId, me, role, stages, milestones, orders } = input
+  const { projectId, me, role, stages, milestones, orders, agreements } = input
   const needs: Need[] = []
   const today = todayIso()
 
@@ -37,10 +92,17 @@ export function needsFor(input: {
     }
   }
 
+  for (const a of agreements) {
+    needs.push({
+      key: `a-${a.id}`, href: `#/p/${projectId}/agreements/${a.id}`, waiting: false,
+      title: `Answer the agreement “${a.title}”`, detail: `Round ${a.roundNo}, with ${a.partyName ?? 'a member'}.`,
+    })
+  }
+
   for (const m of milestones) {
-    const href = `#/p/${projectId}/money`
-    if (m.status === 'PROPOSED' && canAnswerTerms(m, me, role)) {
-      needs.push({ key: `m-${m.id}`, href, waiting: false, title: `Answer the terms “${m.title}”`, detail: `${rupees(m.amount)} to ${m.payeeName ?? 'payee'}.` })
+    const href = `#/p/${projectId}/terms/${m.id}`
+    if (turnOf(m, m.status === 'PROPOSED', m.payeeUserId, me, role).answering) {
+      needs.push({ key: `m-${m.id}`, href, waiting: false, title: `Answer the payment terms “${m.title}”`, detail: `Round ${m.roundNo}: ${rupees(m.amount)} to ${m.payeeName ?? 'payee'}.` })
     } else if (m.status === 'REQUESTED' && role === 'OWNER') {
       needs.push({ key: `m-${m.id}`, href, waiting: false, title: `Approve “${m.title}”`, detail: `${m.payeeName ?? 'Payee'} asked for ${rupees(m.amount)}.` })
     } else if (m.status === 'AGREED' && m.payeeUserId === me) {

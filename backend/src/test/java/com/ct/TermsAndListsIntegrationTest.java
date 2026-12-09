@@ -94,7 +94,7 @@ class TermsAndListsIntegrationTest extends ApiTestSupport {
         counter(owner, projectId, civil, "{\"title\":\"Civil work\",\"terms\":\"z\"}")
                 .andExpect(code("ACCESS_DENIED"));
         counter(contractor, projectId, civil, "{\"title\":\"Civil work\",\"terms\":\"z\"}")
-                .andExpect(code("ACCESS_DENIED"));
+                .andExpect(code("INVALID_AGREEMENT_STATE"));
         agreementAction(owner, projectId, civil, "decline").andExpect(code("INVALID_AGREEMENT_STATE"));
 
         mvc.perform(get("/projects/{id}/agreements/{aid}/rounds", projectId, civil).header("Authorization", bearer(architect)))
@@ -202,6 +202,7 @@ class TermsAndListsIntegrationTest extends ApiTestSupport {
         list(owner, projectId, "/payments?q=7781").andExpect(jsonPath("$.total").value(1));
         list(owner, projectId, "/payments?orderId=" + cementOrder).andExpect(jsonPath("$.sum").value(10000));
         list(owner, projectId, "/payments?kind=ADVANCE").andExpect(jsonPath("$.total").value(2));
+        list(owner, projectId, "/payments?kind=ADVANCE,PART").andExpect(jsonPath("$.total").value(3));
         list(owner, projectId, "/payments?mode=BARTER").andExpect(code("INVALID_PAYMENT_MODE"));
     }
 

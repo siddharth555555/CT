@@ -180,6 +180,11 @@ class StageMilestoneIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.items", hasSize(1)))
                 .andExpect(jsonPath("$.items[0].id").value(fee));
         action(owner, projectId, fee, "accept").andExpect(jsonPath("$.status").value("AGREED"));
+        mvc.perform(get("/projects/{id}/milestones/{mid}", projectId, fee).header("Authorization", bearer(contractor)))
+                .andExpect(jsonPath("$.roundNo").value(3))
+                .andExpect(jsonPath("$.agreedBy").value(ownerId));
+        mvc.perform(get("/projects/{id}/milestones/{mid}", projectId, 999999).header("Authorization", bearer(owner)))
+                .andExpect(code("MILESTONE_NOT_FOUND"));
         counter(architect, projectId, fee, "{\"title\":\"Design fee\",\"amount\":1,\"payeeUserId\":" + architectId + "}")
                 .andExpect(code("ACCESS_DENIED"));
         mvc.perform(get("/projects/{id}/milestones/{mid}/rounds", projectId, fee).header("Authorization", bearer(contractor)))

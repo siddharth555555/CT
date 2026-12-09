@@ -106,7 +106,7 @@ public class PaymentService {
      * payment date.
      */
     @Transactional(readOnly = true)
-    public PageResponse<PaymentResponse> list(Long projectId, ListParams params, String mode, PaymentKind kind,
+    public PageResponse<PaymentResponse> list(Long projectId, ListParams params, String mode, List<PaymentKind> kinds,
                                               Long orderId, Long milestoneId) {
         String text = params.text();
         String modeCode = mode == null ? null : Codes.require(mode, configService.paymentModes(),
@@ -126,8 +126,8 @@ public class PaymentService {
             if (modeCode != null) {
                 where.add(cb.equal(root.get("mode"), modeCode));
             }
-            if (kind != null) {
-                where.add(cb.equal(root.get("kind"), kind));
+            if (kinds != null && !kinds.isEmpty()) {
+                where.add(root.get("kind").in(kinds));
             }
             if (orderId != null) {
                 where.add(cb.equal(root.get("order").get("id"), orderId));

@@ -4,18 +4,26 @@
  */
 import { api } from '../api'
 import { useLoad } from '../hooks'
+import { FilterBar } from '../filters'
+import { filterKey, listQuery, type FilterSpec } from '../listing'
 import { itemName, orderStatusName, unitName, qty, rupees } from '../format'
 import { Loading, Page } from '../ui'
 
-export default function SupplierHome() {
+/** Search and dates are sent to each site's order list; the site choice is applied here. */
+const serverSpec: FilterSpec = { search: 'Search order no. or item', dates: 'Placed', sort: true }
+
+export default function SupplierHome({ query }: { query: URLSearchParams }) {
   const { data, error } = useLoad(async () => {
     const me = await api.mySupplier()
-    const perSite = await Promise.all(me.projects.map(async (p) => (await api.orders(p.id)).map((o) => ({ site: p, order: o }))))
+    const perSite = await Promise.all(me.projects.map(async (p) =>
+      (await api.orders(p.id, { ...listQuery(serverSpec, query), size: 200 })).items.map((o) => ({ site: p, order: o }))))
     return { me, orders: perSite.flat() }
-  }, 'supplier')
+  }, `supplier-${filterKey(serverSpec, query)}`)
 
   if (!data) return <Loading error={error} />
-  const { me, orders } = data
+  const { me } = data
+  const spec: FilterSpec = { ...serverSpec, selects: [{ key: 'site', label: 'Site', options: me.projects.map((p) => ({ value: String(p.id), label: p.name })) }] }
+  const orders = data.orders.filter((x) => !query.get('site') || String(x.site.id) === query.get('site'))
   const fresh = orders.filter((x) => x.order.status === 'PLACED')
   const open = orders.filter((x) => x.order.status === 'ACCEPTED' || x.order.status === 'PARTLY_DELIVERED')
   const past = orders.filter((x) => !fresh.includes(x) && !open.includes(x))
@@ -48,6 +56,7 @@ export default function SupplierHome() {
   return (
     <Page back={{ href: '#/', label: 'Your sites' }} title="Your orders"
       sub={`${me.name ?? me.phone}. You supply to ${me.projects.length} ${me.projects.length === 1 ? 'site' : 'sites'} and see only your own orders and payments.`}>
+      <FilterBar spec={spec} query={query} noun="orders" total={orders.length} />
       {group('New', fresh, 'No new orders.')}
       {group('In progress', open, 'Nothing to deliver right now.')}
       {past.length > 0 && group('Finished', past, '')}

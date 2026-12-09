@@ -1,24 +1,57 @@
 /** Small shared hooks: hash routing, loading data, and running an action with its error. */
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError } from './api'
+import { ApiError, type Page } from './api'
 
-/** Current route from the URL hash, e.g. "#/p/3/orders/14" → ["p", "3", "orders", "14"]. */
-export function useRoute(): string[] {
-  const read = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)
-  const [parts, setParts] = useState(read)
+export interface Route {
+  /** "#/p/3/orders/14?q=x" → ["p", "3", "orders", "14"] */
+  parts: string[]
+  /** The part after "?": list filters live here, so Back and a shared link keep them. */
+  query: URLSearchParams
+}
+
+const ROUTE_EVENT = 'ct:route'
+
+function readRoute(): Route {
+  const [path, search = ''] = window.location.hash.replace(/^#\/?/, '').split('?')
+  return { parts: path.split('/').filter(Boolean), query: new URLSearchParams(search) }
+}
+
+/** Current route from the URL hash. Navigating scrolls to the top; changing only filters doesn't. */
+export function useRoute(): Route {
+  const [route, setRoute] = useState(readRoute)
   useEffect(() => {
-    const onChange = () => {
-      setParts(read())
+    const onNavigate = () => {
+      setRoute(readRoute())
       window.scrollTo(0, 0)
     }
-    window.addEventListener('hashchange', onChange)
-    return () => window.removeEventListener('hashchange', onChange)
+    const onFilter = () => setRoute(readRoute())
+    window.addEventListener('hashchange', onNavigate)
+    window.addEventListener(ROUTE_EVENT, onFilter)
+    return () => {
+      window.removeEventListener('hashchange', onNavigate)
+      window.removeEventListener(ROUTE_EVENT, onFilter)
+    }
   }, [])
-  return parts
+  return route
 }
 
 export function go(path: string) {
   window.location.hash = path
+}
+
+/**
+ * Changes query values on the current route (undefined or "" removes one) without a history entry
+ * per keystroke or a jump to the top.
+ */
+export function setQuery(patch: Record<string, string | undefined>) {
+  const { parts, query } = readRoute()
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined || value === '') query.delete(key)
+    else query.set(key, value)
+  }
+  const text = query.toString()
+  window.history.replaceState(null, '', `#/${parts.join('/')}${text ? `?${text}` : ''}`)
+  window.dispatchEvent(new Event(ROUTE_EVENT))
 }
 
 export interface Loaded<T> {
@@ -73,4 +106,59 @@ export function useAction() {
 
 export function messageOf(e: unknown): string {
   return e instanceof ApiError || e instanceof Error ? e.message : 'Something went wrong. Try again.'
+}
+
+export interface Paged<T> {
+  items: T[]
+  total: number
+  sum: number | null
+  error: string | undefined
+  loading: boolean
+  /** Loads the next page and appends it. */
+  loadMore: () => void
+  reload: () => void
+}
+
+/**
+ * A server-filtered list loaded page by page. A new `key` (the filters) starts again from page 0;
+ * `loadMore` appends the next page.
+ */
+export function usePaged<T>(load: (page: number) => Promise<Page<T>>, key: string): Paged<T> {
+  const [state, setState] = useState<{ key: string; items: T[]; total: number; sum: number | null; page: number }>()
+  const [error, setError] = useState<string>()
+  const [loading, setLoading] = useState(false)
+  const [tick, setTick] = useState(0)
+
+  // Only "Show more" marks loading itself; a first load is "loading" because nothing is there yet.
+  const fetchPage = useCallback((page: number, append: boolean) => {
+    load(page).then(
+      (res) => {
+        setState((prev) => ({
+          key, page, total: res.total, sum: res.sum,
+          items: append && prev?.key === key ? [...prev.items, ...res.items] : res.items,
+        }))
+        setError(undefined)
+      },
+      (e: unknown) => setError(messageOf(e)),
+    ).finally(() => setLoading(false))
+    // `load` changes every render; `key` names what it loads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+
+  useEffect(() => { fetchPage(0, false) }, [fetchPage, tick])
+
+  const current = state?.key === key ? state : undefined
+  return {
+    items: current?.items ?? [],
+    total: current?.total ?? 0,
+    sum: current?.sum ?? null,
+    error,
+    loading: loading || !current,
+    loadMore: () => {
+      if (!current) return
+      setLoading(true)
+      fetchPage(current.page + 1, true)
+    },
+    reload: useCallback(() => setTick((t) => t + 1), []),
+  }
 }

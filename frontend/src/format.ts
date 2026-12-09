@@ -1,5 +1,5 @@
 /** Display helpers: Indian rupee and date formats, and plain-language names for backend codes. */
-import type { DeliveryStatus, MilestoneStatus, OrderStatus, PaymentStatus, Role, Stage, StagePhase } from './api'
+import type { AgreementStatus, DeliveryStatus, MilestoneStatus, OrderStatus, PaymentStatus, Role, Stage, StagePhase } from './api'
 
 const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 })
 
@@ -92,8 +92,12 @@ export const deliveryName: Record<DeliveryStatus, string> = {
 }
 
 export const milestoneStatusName: Record<MilestoneStatus, string> = {
-  PROPOSED: 'Proposed', AGREED: 'Agreed', DECLINED: 'Declined', REQUESTED: 'Payment asked',
-  APPROVED: 'Approved', REJECTED: 'Rejected',
+  PROPOSED: 'Being negotiated', AGREED: 'Agreed', DECLINED: 'Declined', WITHDRAWN: 'Withdrawn',
+  REQUESTED: 'Payment asked', APPROVED: 'Approved for payment', REJECTED: 'Payment request rejected',
+}
+
+export const agreementStatusName: Record<AgreementStatus, string> = {
+  PROPOSED: 'Being negotiated', AGREED: 'Agreed', DECLINED: 'Declined', WITHDRAWN: 'Withdrawn',
 }
 
 export const paymentStatusName: Record<PaymentStatus, string> = {
