@@ -5,7 +5,7 @@
 import { useState, type FormEvent } from 'react'
 import { api, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
-import { day, itemName, memberRoles, modeName, milestoneStatusName, qty, roleName, rupees, stageName } from '../format'
+import { day, itemName, memberRoles, unitName, modeName, milestoneStatusName, qty, roleName, rupees, stageName } from '../format'
 import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs } from '../ui'
 import { needsFor, readyOn } from '../rules'
 
@@ -93,7 +93,7 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
                 <thead><tr><th scope="col">Item</th><th scope="col" className="r">Ordered</th><th scope="col" className="r">Delivered</th><th scope="col" className="r">Checked</th></tr></thead>
                 <tbody>
                   {stock.map((s) => (
-                    <tr key={`${s.item}-${s.unit}`}><td>{itemName(s.item)}</td><td className="r">{qty(s.ordered)} {s.unit}</td><td className="r">{qty(s.delivered)} {s.unit}</td><td className="r">{qty(s.confirmed)} {s.unit}</td></tr>
+                    <tr key={`${s.item}-${s.unit}`}><td>{itemName(s.item)}</td><td className="r">{qty(s.ordered)} {unitName(s.unit)}</td><td className="r">{qty(s.delivered)}</td><td className="r">{qty(s.confirmed)}</td></tr>
                   ))}
                 </tbody>
               </table>

@@ -107,6 +107,15 @@ export function modeName(code: string): string {
   return paymentModes.find(([c]) => c === code)?.[1] ?? code
 }
 
+/** Units from config key supply.units (the backend rejects others). */
+export const units = ['BAG', 'KG', 'TON', 'CFT', 'BRASS', 'NOS', 'SQFT', 'RFT', 'LITRE', 'TRUCK']
+
+/** BAG → bag, NOS → pcs, SQFT → sq ft. */
+export function unitName(code: string): string {
+  const special: Record<string, string> = { NOS: 'pcs', SQFT: 'sq ft', RFT: 'running ft', CFT: 'cu ft' }
+  return special[code] ?? code.toLowerCase()
+}
+
 /** Item codes from config (CEMENT, BRICKS) shown as words: Cement, Bricks. */
 export function itemName(code: string): string {
   return code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ')

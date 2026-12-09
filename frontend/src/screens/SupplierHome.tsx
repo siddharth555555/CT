@@ -4,7 +4,7 @@
  */
 import { api } from '../api'
 import { useLoad } from '../hooks'
-import { itemName, orderStatusName, qty, rupees } from '../format'
+import { itemName, orderStatusName, unitName, qty, rupees } from '../format'
 import { Loading, Page } from '../ui'
 
 export default function SupplierHome() {
@@ -30,7 +30,7 @@ export default function SupplierHome() {
               <a className="item" href={`#/p/${site.id}/orders/${o.id}`} style={{ justifyContent: 'space-between' }}>
                 <span>
                   <strong>Order {o.id}, {site.name}</strong>
-                  <span className="small muted num">{o.lines.map((l) => `${qty(l.deliveredQty)} of ${qty(l.quantity)} ${l.unit} ${itemName(l.item).toLowerCase()}`).join(', ')}</span>
+                  <span className="small muted num">{o.lines.map((l) => `${qty(l.deliveredQty)} of ${qty(l.quantity)} ${unitName(l.unit)} ${itemName(l.item).toLowerCase()}`).join(', ')}</span>
                   {o.lines.some((l) => l.deliveryStatus === 'RECORDED') && <span className="small waiting" style={{ display: 'block' }}>Site hasn’t checked the last delivery yet</span>}
                 </span>
                 <span className="small num" style={{ textAlign: 'right' }}>

@@ -1,6 +1,6 @@
 /** Business rules the screens share: stage readiness, who answers terms, and the "Needs you" list. */
 import type { Milestone, Order, Role, Stage } from './api'
-import { addDays, day, itemName, qty, rupees, stageName, todayIso } from './format'
+import { addDays, day, itemName, qty, rupees, stageName, todayIso, unitName } from './format'
 
 /** Day the stage may be marked done (start + wait days), or null if it has no wait. */
 export function readyOn(s: Stage): string | null {
@@ -31,7 +31,7 @@ export function needsFor(input: {
         needs.push({
           key: `line-${l.id}`, href: `#/p/${projectId}/orders/${o.id}`, waiting: true,
           title: `Check the ${itemName(l.item).toLowerCase()} delivery`,
-          detail: `${o.supplierName ?? o.supplierPhone} delivered${l.deliveredOn ? ` on ${day(l.deliveredOn)}` : ''}; ${qty(l.deliveredQty)} of ${qty(l.quantity)} ${l.unit} so far. Confirm or dispute.`,
+          detail: `${o.supplierName ?? o.supplierPhone} delivered${l.deliveredOn ? ` on ${day(l.deliveredOn)}` : ''}; ${qty(l.deliveredQty)} of ${qty(l.quantity)} ${unitName(l.unit)} so far. Confirm or dispute.`,
         })
       }
     }

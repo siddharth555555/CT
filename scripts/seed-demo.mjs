@@ -1,0 +1,127 @@
+// Loads demo data into a locally running CT backend, only through the public API (so every rule applies).
+// Usage: node scripts/seed-demo.mjs [http://localhost:8080]. Skips if the owner already has "Sharma house".
+// Demo people log in with the dummy OTP 123456; phones are listed in scripts/run-local.sh.
+
+const API = process.argv[2] ?? 'http://localhost:8080'
+const OTP = '123456'
+
+const people = {
+  owner: { phone: '9876543210', name: 'Siddharth' },
+  contractor: { phone: '9811111111', name: 'Mahesh Yadav' },
+  architect: { phone: '9822222222', name: 'Neha Kapoor' },
+  engineer: { phone: '9833333333', name: 'Rakesh Singh' },
+  supervisor: { phone: '9844444444', name: 'Sunil' },
+  supplier: { phone: '9855555555', name: 'Ravi Traders' },
+}
+const SAND_PHONE = '9866666666' // contact-only supplier: never logs in
+
+async function call(who, method, path, body) {
+  const res = await fetch(API + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(who ? { Authorization: `Bearer ${who.token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await res.text()
+  if (!res.ok) throw new Error(`${method} ${path} -> ${res.status} ${text}`)
+  return text ? JSON.parse(text) : undefined
+}
+
+async function login(p) {
+  const r = await call(null, 'POST', '/auth/login', { phone: p.phone, otp: OTP, name: p.name })
+  p.token = r.token
+  p.id = r.user.id
+}
+
+const daysAgo = (n) => {
+  const d = new Date(Date.now() - n * 86_400_000)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+async function main() {
+  for (const p of Object.values(people)) await login(p)
+  const { owner, contractor, architect, engineer, supervisor, supplier } = people
+
+  if ((await call(owner, 'GET', '/projects')).some((p) => p.name === 'Sharma house')) {
+    console.log('Demo data is already there.')
+    return
+  }
+
+  // Project, people and suppliers. Ravi has logged in above, so he is a registered supplier.
+  const project = await call(owner, 'POST', '/projects', {
+    name: 'Sharma house', projectType: 'NEW_BUILD', contractType: 'LABOUR_MATERIAL', floors: 2,
+    contractValue: 3800000, budget: 4200000, startDate: daysAgo(58),
+  })
+  const P = `/projects/${project.id}`
+  for (const [p, role] of [[contractor, 'CONTRACTOR'], [architect, 'ARCHITECT'], [engineer, 'ENGINEER'], [supervisor, 'SUPERVISOR']]) {
+    await call(owner, 'POST', `${P}/members`, { phone: p.phone, name: p.name, role })
+  }
+  const ravi = await call(owner, 'POST', `${P}/suppliers`, { phone: supplier.phone, name: supplier.name, items: ['CEMENT', 'STEEL', 'BRICKS'] })
+  const gupta = await call(owner, 'POST', `${P}/suppliers`, { phone: SAND_PHONE, name: 'Gupta Sand Supply', items: ['SAND'] })
+
+  // Stages: planning done, then site work started, structure up to the ground-floor columns, slab curing.
+  const stages = await call(owner, 'GET', `${P}/stages`)
+  const stage = (code, floor = null) => stages.find((s) => s.stageCode === code && s.floor === floor)
+  const signer = { OWNER: owner, ENGINEER: engineer, SUPERVISOR: supervisor }
+  const finish = async (s) => {
+    await call(owner, 'PUT', `${P}/stages/${s.id}`, { status: 'IN_PROGRESS' })
+    if (s.signoffRole) await call(signer[s.signoffRole], 'POST', `${P}/stages/${s.id}/sign-off`)
+    await call(owner, 'PUT', `${P}/stages/${s.id}`, { status: 'DONE' })
+  }
+  for (const s of stages.filter((x) => x.phase === 'PLANNING')) await finish(s)
+  await call(owner, 'POST', `${P}/start`)
+  for (const code of ['SITE_PREPARATION', 'EXCAVATION', 'FOUNDATION', 'PLINTH_BEAM_BACKFILL']) await finish(stage(code))
+  await finish(stage('COLUMNS', 0))
+  const slab = stage('SLAB', 0)
+  await call(contractor, 'PUT', `${P}/stages/${slab.id}`, { status: 'IN_PROGRESS' })
+
+  // Payment terms: an advance agreed, asked, approved and paid; the slab terms waiting for the owner;
+  // the design fee asked by the architect and waiting for approval.
+  const advance = await call(owner, 'POST', `${P}/milestones`, { title: 'Advance', amount: 280000, payeeUserId: contractor.id })
+  await call(contractor, 'POST', `${P}/milestones/${advance.id}/accept`)
+  await call(contractor, 'POST', `${P}/milestones/${advance.id}/request`)
+  await call(owner, 'POST', `${P}/milestones/${advance.id}/approve`)
+  await call(owner, 'POST', `${P}/payments`, { milestoneId: advance.id, amount: 280000, mode: 'BANK_TRANSFER', kind: 'FINAL', paidOn: daysAgo(56), reference: 'NEFT 4471' })
+  await call(contractor, 'POST', `${P}/milestones`, { title: 'Ground-floor slab', amount: 300000, payeeUserId: contractor.id, stageId: slab.id })
+  const design = await call(owner, 'POST', `${P}/milestones`, { title: 'Design fee', amount: 45000, payeeUserId: architect.id })
+  await call(architect, 'POST', `${P}/milestones/${design.id}/accept`)
+  await call(architect, 'POST', `${P}/milestones/${design.id}/request`)
+
+  // Order 1 (Ravi): cement and steel, partly delivered, one delivery not checked yet, part paid.
+  let o = await call(owner, 'POST', `${P}/orders`, {
+    supplierId: ravi.supplierId, lines: [
+      { item: 'CEMENT', unit: 'BAG', quantity: 300, rate: 410 },
+      { item: 'STEEL', unit: 'TON', quantity: 4, rate: 62000 },
+    ],
+  })
+  const O = `${P}/orders/${o.id}`
+  await call(supplier, 'POST', `${O}/accept`)
+  const [cement, steel] = o.lines
+  await call(supplier, 'POST', `${O}/lines/${steel.id}/delivery`, { quantity: 4, deliveredOn: daysAgo(20), billNo: 'B-2190', billDate: daysAgo(20) })
+  await call(supervisor, 'POST', `${O}/lines/${steel.id}/confirm`)
+  await call(supplier, 'POST', `${O}/lines/${cement.id}/delivery`, { quantity: 160, deliveredOn: daysAgo(15), billNo: 'B-2231', billDate: daysAgo(15) })
+  await call(supervisor, 'POST', `${O}/lines/${cement.id}/confirm`)
+  await call(supplier, 'POST', `${O}/lines/${cement.id}/delivery`, { quantity: 120, deliveredOn: daysAgo(1) })
+  await call(owner, 'POST', `${P}/payments`, { orderId: o.id, amount: 50000, mode: 'BANK_TRANSFER', kind: 'ADVANCE', paidOn: daysAgo(22) })
+  await call(owner, 'POST', `${P}/payments`, { orderId: o.id, amount: 279000, mode: 'UPI', kind: 'PART', paidOn: daysAgo(4), reference: 'UPI 3381' })
+
+  // Order 2 (Gupta, contact only): the owner accepts and records for him; delivered, checked, part paid.
+  o = await call(owner, 'POST', `${P}/orders`, { supplierId: gupta.supplierId, lines: [{ item: 'SAND', unit: 'TRUCK', quantity: 6, rate: 4500 }] })
+  await call(owner, 'POST', `${P}/orders/${o.id}/accept`)
+  await call(owner, 'POST', `${P}/orders/${o.id}/lines/${o.lines[0].id}/delivery`, { quantity: 6, deliveredOn: daysAgo(12) })
+  await call(supervisor, 'POST', `${P}/orders/${o.id}/lines/${o.lines[0].id}/confirm`)
+  await call(owner, 'POST', `${P}/payments`, { orderId: o.id, amount: 15000, mode: 'CASH', kind: 'PART', paidOn: daysAgo(11) })
+
+  // Order 3 (Ravi): bricks, just placed, waiting for Ravi to accept.
+  await call(contractor, 'POST', `${P}/orders`, { supplierId: ravi.supplierId, lines: [{ item: 'BRICKS', unit: 'NOS', quantity: 12000, rate: 8 }] })
+
+  // A second site, still in planning, with the architect working on the design.
+  const flat = await call(owner, 'POST', '/projects', { name: 'Flat 1204, DLF Park', projectType: 'RENOVATION', contractValue: 900000 })
+  await call(owner, 'POST', `/projects/${flat.id}/members`, { phone: architect.phone, name: architect.name, role: 'ARCHITECT' })
+
+  console.log('Demo data loaded: 2 sites, 6 people, 2 suppliers, 3 orders, 3 payment terms, 5 payments.')
+}
+
+main().catch((e) => {
+  console.error(`Demo data failed: ${e.message}`)
+  process.exit(1)
+})

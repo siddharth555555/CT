@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Runs the whole app on this machine for a manual check, with memory capped, and loads demo data.
+#   ./scripts/run-local.sh start   Postgres (512 MB) + backend (512 MB heap) + frontend dev server, then demo data
+#   ./scripts/run-local.sh stop    stops all three (Postgres data is kept; wipe it with: cd backend && docker compose down -v)
+# Open http://localhost:5173 and log in with a demo phone (printed at the end) and OTP 123456.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+RUN="$ROOT/backend/target/local-run"
+mkdir -p "$RUN"
+
+say()  { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
+fail() { printf '\033[31mFAILED: %s\033[0m\n' "$1"; exit 1; }
+
+stop_all() {
+  for name in frontend backend; do
+    if [ -f "$RUN/$name.pid" ]; then
+      kill "$(cat "$RUN/$name.pid")" 2>/dev/null || true
+      rm -f "$RUN/$name.pid"
+      echo "Stopped $name"
+    fi
+  done
+  (cd "$ROOT/backend" && docker compose down) || true
+}
+
+if [ "${1:-start}" = "stop" ]; then
+  say "Stopping CT"
+  stop_all
+  exit 0
+fi
+
+say "Checking tools"
+command -v java >/dev/null || fail "Java 21 not found (brew install openjdk@21)"
+command -v mvn >/dev/null || fail "Maven not found (brew install maven)"
+command -v docker >/dev/null && docker info >/dev/null 2>&1 || fail "Docker Desktop is not running"
+command -v node >/dev/null || fail "Node.js not found (brew install node@22)"
+
+say "Starting Postgres (512 MB, 1 CPU)"
+(cd "$ROOT/backend" && docker compose up -d --wait)
+
+say "Building the backend (tests skipped; run backend/local-check.sh for those)"
+(cd "$ROOT/backend" && mvn -B -q -DskipTests package)
+JAR=$(ls "$ROOT"/backend/target/ct-*.jar | grep -v plain | head -1)
+
+say "Starting the backend on :8080 (heap 512 MB)"
+[ -f "$RUN/backend.pid" ] && kill "$(cat "$RUN/backend.pid")" 2>/dev/null || true
+# A fixed local secret keeps you logged in across restarts. Never use it anywhere else.
+export APP_JWT_SECRET="${APP_JWT_SECRET:-ct-local-only-secret-0123456789abcdef0123456789}"
+nohup java -Xmx512m -XX:MaxMetaspaceSize=256m -jar "$JAR" > "$RUN/backend.log" 2>&1 &
+echo $! > "$RUN/backend.pid"
+for _ in $(seq 1 90); do
+  curl -fs localhost:8080/health >/dev/null 2>&1 && break
+  kill -0 "$(cat "$RUN/backend.pid")" 2>/dev/null || { tail -30 "$RUN/backend.log"; fail "Backend stopped while starting"; }
+  sleep 1
+done
+curl -fs localhost:8080/health >/dev/null || fail "Backend didn't answer /health (log: $RUN/backend.log)"
+
+say "Starting the frontend on :5173"
+[ -f "$RUN/frontend.pid" ] && kill "$(cat "$RUN/frontend.pid")" 2>/dev/null || true
+(cd "$ROOT/frontend" && { [ -d node_modules ] || npm ci --silent; })
+(cd "$ROOT/frontend" && nohup npx vite --port 5173 --strictPort > "$RUN/frontend.log" 2>&1 & echo $! > "$RUN/frontend.pid")
+for _ in $(seq 1 30); do curl -fs localhost:5173 >/dev/null 2>&1 && break; sleep 1; done
+
+say "Loading demo data (skipped if it's already there)"
+node "$ROOT/scripts/seed-demo.mjs"
+
+say "CT is running"
+cat <<'INFO'
+Open http://localhost:5173 — OTP for every login: 123456
+
+  Owner        98765 43210   Siddharth (sees everything)
+  Contractor   98111 11111   Mahesh Yadav
+  Architect    98222 22222   Neha Kapoor
+  Engineer     98333 33333   Rakesh Singh (signs off structure)
+  Supervisor   98444 44444   Sunil (checks deliveries)
+  Supplier     98555 55555   Ravi Traders (supplier view)
+
+Stop everything: ./scripts/run-local.sh stop
+Logs: backend/target/local-run/
+INFO

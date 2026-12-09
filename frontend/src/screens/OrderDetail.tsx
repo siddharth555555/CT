@@ -6,7 +6,7 @@
 import { useState, type FormEvent } from 'react'
 import { api, type Order, type OrderLine, type PaymentKind, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
-import { day, deliveryName, itemName, modeName, orderStatusName, paymentModes, paymentStatusName, qty, rupees, todayIso } from '../format'
+import { day, deliveryName, itemName, unitName, modeName, orderStatusName, paymentModes, paymentStatusName, qty, rupees, todayIso } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 
 export default function OrderDetail({ projectId, role, orderId }: { projectId: number; role: Role; me: number; orderId: number }) {
@@ -29,12 +29,15 @@ export default function OrderDetail({ projectId, role, orderId }: { projectId: n
         <section className="panel callout stack">
           <p>{supplier ? 'A new order for you. Can you supply it?' : 'Waiting for the supplier to accept.'}</p>
           <div className="btns">
-            {supplier ? <>
+            {supplier && <>
               <button className="btn" type="button" disabled={action.busy} onClick={() => act(() => api.orderAction(projectId, order.id, 'accept'))}>Accept order</button>
               <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.orderAction(projectId, order.id, 'reject'))}>Can’t supply</button>
-            </> : (
+            </>}
+            {/* An owner answers for a supplier who isn't on the app (contact only); the backend checks. */}
+            {role === 'OWNER' && <>
+              <button className="btn quiet" type="button" disabled={action.busy} onClick={() => act(() => api.orderAction(projectId, order.id, 'accept'))}>Accept for supplier</button>
               <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.orderAction(projectId, order.id, 'cancel'))}>Cancel order</button>
-            )}
+            </>}
           </div>
         </section>
       )}
@@ -46,7 +49,7 @@ export default function OrderDetail({ projectId, role, orderId }: { projectId: n
           {order.lines.map((l) => (
             <li key={l.id} style={{ padding: '14px 0' }} className="stack">
               <div className="row"><h3>{itemName(l.item)}</h3><span className="num">{l.amount != null ? rupees(l.amount) : ''}</span></div>
-              <p className="num small">{qty(l.deliveredQty)} of {qty(l.quantity)} {l.unit} delivered{l.rate != null ? ` at ${rupees(l.rate)} each` : ''}.
+              <p className="num small">{qty(l.deliveredQty)} of {qty(l.quantity)} {unitName(l.unit)} delivered{l.rate != null ? ` at ${rupees(l.rate)} each` : ''}.
                 {l.billNo ? ` Bill ${l.billNo}${l.billDate ? `, ${day(l.billDate)}` : ''}.` : ''}</p>
               <p className={`small ${l.deliveryStatus === 'RECORDED' || l.deliveryStatus === 'DISPUTED' ? 'waiting' : l.deliveryStatus === 'CONFIRMED' ? 'good' : 'muted'}`}>
                 {deliveryName[l.deliveryStatus]}{l.deliveredOn ? `, last on ${day(l.deliveredOn)}` : ''}
@@ -105,7 +108,7 @@ function Delivery({ projectId, order, line, onSaved }: { projectId: number; orde
       <summary>Record a delivery</summary>
       <form className="form" onSubmit={submit}>
         <div className="pair">
-          <label>Quantity ({line.unit})<input type="number" min={0} step="any" required value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>
+          <label>Quantity ({unitName(line.unit)})<input type="number" min={0} step="any" required value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>
           <label>Date<input type="date" required max={todayIso()} value={on} onChange={(e) => setOn(e.target.value)} /></label>
         </div>
         <label>Bill number<span className="hint">Optional</span><input maxLength={60} value={billNo} onChange={(e) => setBillNo(e.target.value)} /></label>

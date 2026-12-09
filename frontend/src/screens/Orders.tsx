@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from 'react'
 import { api, type ProjectSupplier, type Role } from '../api'
 import { go, useAction, useLoad } from '../hooks'
-import { itemName, orderStatusName, qty, rupees } from '../format'
+import { itemName, orderStatusName, unitName, units, qty, rupees } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 
 export default function Orders({ projectId, role }: { projectId: number; role: Role; me: number }) {
@@ -25,7 +25,7 @@ export default function Orders({ projectId, role }: { projectId: number; role: R
               <thead><tr><th scope="col">Item</th><th scope="col" className="r">Ordered</th><th scope="col" className="r">Delivered</th><th scope="col" className="r">Checked</th></tr></thead>
               <tbody>
                 {stock.map((s) => (
-                  <tr key={`${s.item}-${s.unit}`}><td>{itemName(s.item)}</td><td className="r">{qty(s.ordered)} {s.unit}</td><td className="r">{qty(s.delivered)}</td><td className="r">{qty(s.confirmed)}</td></tr>
+                  <tr key={`${s.item}-${s.unit}`}><td>{itemName(s.item)}</td><td className="r">{qty(s.ordered)} {unitName(s.unit)}</td><td className="r">{qty(s.delivered)}</td><td className="r">{qty(s.confirmed)}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -44,7 +44,7 @@ export default function Orders({ projectId, role }: { projectId: number; role: R
                   <a className="item" href={`#/p/${projectId}/orders/${o.id}`} style={{ justifyContent: 'space-between' }}>
                     <span>
                       <strong>Order {o.id}, {o.supplierName ?? o.supplierPhone}</strong>
-                      <span className="small muted">{o.lines.map((l) => `${qty(l.quantity)} ${l.unit} ${itemName(l.item).toLowerCase()}`).join(', ')}</span>
+                      <span className="small muted">{o.lines.map((l) => `${qty(l.quantity)} ${unitName(l.unit)} ${itemName(l.item).toLowerCase()}`).join(', ')}</span>
                       {unchecked && <span className="small waiting" style={{ display: 'block' }}>Delivery waiting for a check</span>}
                     </span>
                     <span className="small num" style={{ textAlign: 'right' }}>
@@ -68,7 +68,7 @@ interface Line { item: string; unit: string; quantity: string; rate: string }
 
 function PlaceOrder({ projectId, suppliers }: { projectId: number; suppliers: ProjectSupplier[] }) {
   const [supplierId, setSupplierId] = useState<number | ''>('')
-  const [lines, setLines] = useState<Line[]>([{ item: '', unit: 'bags', quantity: '', rate: '' }])
+  const [lines, setLines] = useState<Line[]>([{ item: '', unit: 'BAG', quantity: '', rate: '' }])
   const action = useAction()
   const items = suppliers.find((s) => s.supplierId === supplierId)?.items ?? []
 
@@ -80,7 +80,7 @@ function PlaceOrder({ projectId, suppliers }: { projectId: number; suppliers: Pr
     void action.run(async () => {
       const order = await api.placeOrder(projectId, {
         supplierId,
-        lines: lines.map((l) => ({ item: l.item, unit: l.unit.trim(), quantity: Number(l.quantity), rate: l.rate ? Number(l.rate) : undefined })),
+        lines: lines.map((l) => ({ item: l.item, unit: l.unit, quantity: Number(l.quantity), rate: l.rate ? Number(l.rate) : undefined })),
       })
       go(`/p/${projectId}/orders/${order.id}`)
     })
@@ -107,7 +107,11 @@ function PlaceOrder({ projectId, suppliers }: { projectId: number; suppliers: Pr
                   {items.map((it) => <option key={it} value={it}>{itemName(it)}</option>)}
                 </select>
               </label>
-              <label>Unit<input required maxLength={20} value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })} /></label>
+              <label>Unit
+                <select value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })}>
+                  {units.map((u) => <option key={u} value={u}>{unitName(u)}</option>)}
+                </select>
+              </label>
             </div>
             <div className="pair">
               <label>Quantity<input type="number" min={0} step="any" required value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} /></label>
@@ -116,7 +120,7 @@ function PlaceOrder({ projectId, suppliers }: { projectId: number; suppliers: Pr
           </fieldset>
         ))}
         <div className="btns">
-          <button className="btn secondary" type="button" onClick={() => setLines([...lines, { item: '', unit: '', quantity: '', rate: '' }])}>Add another item</button>
+          <button className="btn secondary" type="button" onClick={() => setLines([...lines, { item: '', unit: 'BAG', quantity: '', rate: '' }])}>Add another item</button>
           <button className="btn" type="submit" disabled={action.busy}>Place order</button>
         </div>
         <ErrorText error={action.error} />

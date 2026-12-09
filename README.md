@@ -147,7 +147,11 @@ npm run build   # production build into dist/
 npm run lint
 ```
 
-To use it: start the backend (above), run `npm run dev`, log in with any mobile number and OTP `123456`.
+**Run everything with demo data:** `./scripts/run-local.sh start` (or double-click `scripts/start-local.command`)
+starts Postgres, the backend and the frontend with memory capped, loads demo data through the API
+(`scripts/seed-demo.mjs`, skipped if already loaded) and prints the logins. Open http://localhost:5173, OTP `123456`.
+Owner `98765 43210`, contractor `98111 11111`, architect `98222 22222`, engineer `98333 33333`,
+supervisor `98444 44444`, supplier `98555 55555`. Stop with `./scripts/run-local.sh stop` (or `stop-local.command`).
 The layout is one app: phone screens below 1024 px, sidebar + dashboard above.
 
 | Route | Screen | Backend calls |
