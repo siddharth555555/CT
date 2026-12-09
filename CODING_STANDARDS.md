@@ -82,6 +82,8 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
   - Shared helpers go in `common` (`PhoneNumbers`, `Text`, `Codes`, `Dates`). Shared test helpers go in `ApiTestSupport`.
   - Before adding a private helper, check that it doesn't already exist elsewhere.
 - **Entities protect their state.** Expose intent methods (`remove()`, `reactivate()`, `mergeItems()`, `nameIfMissing()`), not bare setters.
+- **Lists that grow are filtered and paged on the server.** Take `ListParams` (`q`, `from`, `to`, `sort`, `page`, `size`) plus the list's own filters, build one `Specification` with the `Specs` helpers, and return `PageResponse`. Page on the root entity only; load child collections for that page in a second query (no collection fetch with paging). Short fixed lists (the stage plan) can be filtered in the browser.
+- **Negotiated terms share one model.** Anything agreed in rounds extends `Negotiable` and keeps its rounds in `terms_round`; whose turn it is lives in `TermsSides`. Don't copy those rules into a new feature.
 - **Readable over clever.** Short methods, clear names, early returns.
 
 ## 9. Comments **(owner rule)**
@@ -109,6 +111,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **The backend decides.** Buttons follow the backend rules to avoid dead ends, but the server still checks; show its error next to the button.
 - **Shared rules in `rules.ts`, formats in `format.ts`.** No copied logic between screens (same "no duplication" rule as the backend).
 - **One app for phone and desktop.** Same screens; CSS widens the layout at 1024 px. Keyboard focus visible, text contrast WCAG AA.
+- **List filters live in the URL.** Use the shared `FilterBar` (search, chips, dropdowns, date presets, sort) and `usePaged`; screens don't keep their own filter state.
 - **Lint and build clean.** `npm run lint` with no warnings and `npm run build` pass before pushing.
 
 ## 12. Checklist before pushing

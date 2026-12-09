@@ -42,6 +42,10 @@ export function FilterBar({ spec, query, noun, total, sum, loading }: {
   const to = query.get('to') ?? ''
   const preset = presets().find((p) => p.from === from && p.to === to)?.id ?? (from || to ? 'custom' : '')
   const [custom, setCustom] = useState(preset === 'custom')
+  const [open, setOpen] = useState(false)
+  const fieldKeys = [...(spec.selects ?? []).map((x) => x.key), ...(spec.dates ? ['from', 'to'] : []), 'sort']
+  const fieldCount = fieldKeys.filter((k) => query.get(k)).length - (from && to ? 1 : 0)
+  const hasFields = !!(spec.selects?.length || spec.dates || spec.sort)
 
   const toggleStatus = (value: string) => {
     const next = new Set(statuses)
@@ -79,7 +83,13 @@ export function FilterBar({ spec, query, noun, total, sum, loading }: {
         </div>
       )}
 
-      <div className="filter-fields">
+      {hasFields && (
+        <button type="button" className="link-button filters-toggle" aria-expanded={open} aria-controls={`${id}-fields`}
+          onClick={() => setOpen(!open)}>
+          {open ? 'Hide filters' : `More filters${fieldCount > 0 ? ` (${fieldCount} on)` : ''}`}
+        </button>
+      )}
+      <div className={`filter-fields${open ? ' open' : ''}`} id={`${id}-fields`}>
         {spec.selects?.map((sel) => (
           <label key={sel.key}>{sel.label}
             <select value={query.get(sel.key) ?? ''} onChange={(e) => setQuery({ [sel.key]: e.target.value })}>
@@ -116,11 +126,13 @@ export function FilterBar({ spec, query, noun, total, sum, loading }: {
       </div>
 
       <p className="filter-result small" aria-live="polite">
-        {loading ? 'Loading…' : <>
-          <strong className="num">{total}</strong> {total === 1 ? noun.replace(/s$/, '') : noun}
-          {sum != null && <>, <strong className="num">{rupees(sum)}</strong> in total</>}
-          {from || to ? <span className="muted"> ({from ? day(from) : 'start'} to {to ? day(to) : 'today'})</span> : null}
-        </>}
+        {loading ? <span>Loading…</span> : (
+          <span>
+            <strong className="num">{total}</strong> {total === 1 ? noun.replace(/s$/, '') : noun}
+            {sum != null && <>, <strong className="num">{rupees(sum)}</strong> in total</>}
+            {from || to ? <span className="muted"> ({from ? day(from) : 'start'} to {to ? day(to) : 'today'})</span> : null}
+          </span>
+        )}
         {active && <button type="button" className="link-button" onClick={clear}>Clear filters</button>}
       </p>
     </div>

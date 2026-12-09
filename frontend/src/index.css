@@ -173,7 +173,9 @@ details[open] > summary { margin-bottom: 8px; }
   font: 500 15px 'Anek Latin', system-ui, sans-serif;
 }
 .chip[aria-pressed='true'] { background: var(--graphite); border-color: var(--graphite); color: #fff; }
-.filter-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.filter-fields { display: none; flex-wrap: wrap; gap: 8px 12px; }
+.filter-fields.open { display: flex; }
+.filters-toggle { align-self: flex-start; }
 .filter-fields label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); flex: 1 1 140px; min-width: 0; }
 .filter-fields select, .filter-fields input {
   min-height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid #8A9094; background: #fff;
@@ -182,7 +184,12 @@ details[open] > summary { margin-bottom: 8px; }
 .filter-result { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 0; }
 .link-button { background: none; border: 0; padding: 4px 0; font: 600 14px 'Anek Latin', system-ui, sans-serif; color: var(--chalk); cursor: pointer; }
 .more { width: 100%; margin-top: 12px; }
-@media (min-width: 1024px) { .filter-fields label { flex: 0 1 180px; } }
+/* On a desktop the extra filters are always shown. */
+@media (min-width: 1024px) {
+  .filter-fields { display: flex; }
+  .filters-toggle { display: none; }
+  .filter-fields label { flex: 0 1 180px; }
+}
 
 /* Segmented control for the parts of one screen (Money: agreements, payment terms, ledger). */
 .segments { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--slab); border-radius: 10px; overflow: hidden; background: var(--surface); }
