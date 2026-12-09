@@ -45,6 +45,9 @@ command -v node >/dev/null || fail "Node.js not found (brew install node@22)"
 # Own port, so a Postgres already installed on this machine (usually on 5432) doesn't get in the way.
 export CT_DB_PORT="${CT_DB_PORT:-55432}"
 export DB_URL="jdbc:postgresql://localhost:${CT_DB_PORT}/ct"
+# Backend port (8080 is often taken by other local apps). The frontend proxy and demo data follow it.
+export SERVER_PORT="${SERVER_PORT:-8081}"
+export CT_API="http://localhost:${SERVER_PORT}"
 
 say "Starting Postgres on :${CT_DB_PORT} (512 MB, 1 CPU)"
 (cd "$ROOT/backend" && docker compose up -d --wait)
@@ -53,18 +56,18 @@ say "Building the backend (tests skipped; run backend/local-check.sh for those)"
 (cd "$ROOT/backend" && mvn -B -q -DskipTests package)
 JAR=$(ls "$ROOT"/backend/target/ct-*.jar | grep -v plain | head -1)
 
-say "Starting the backend on :8080 (heap 512 MB)"
+say "Starting the backend on :${SERVER_PORT} (heap 512 MB)"
 [ -f "$RUN/backend.pid" ] && kill "$(cat "$RUN/backend.pid")" 2>/dev/null || true
 # A fixed local secret keeps you logged in across restarts. Never use it anywhere else.
 export APP_JWT_SECRET="${APP_JWT_SECRET:-ct-local-only-secret-0123456789abcdef0123456789}"
 nohup "$JAVA_BIN" -Xmx512m -XX:MaxMetaspaceSize=256m -jar "$JAR" > "$RUN/backend.log" 2>&1 &
 echo $! > "$RUN/backend.pid"
 for _ in $(seq 1 90); do
-  curl -fs localhost:8080/health >/dev/null 2>&1 && break
+  curl -fs "$CT_API/health" >/dev/null 2>&1 && break
   kill -0 "$(cat "$RUN/backend.pid")" 2>/dev/null || { tail -30 "$RUN/backend.log"; fail "Backend stopped while starting"; }
   sleep 1
 done
-curl -fs localhost:8080/health >/dev/null || fail "Backend didn't answer /health (log: $RUN/backend.log)"
+curl -fs "$CT_API/health" >/dev/null || fail "Backend didn't answer /health (log: $RUN/backend.log)"
 
 say "Starting the frontend on :5173"
 [ -f "$RUN/frontend.pid" ] && kill "$(cat "$RUN/frontend.pid")" 2>/dev/null || true
@@ -73,7 +76,7 @@ say "Starting the frontend on :5173"
 for _ in $(seq 1 30); do curl -fs localhost:5173 >/dev/null 2>&1 && break; sleep 1; done
 
 say "Loading demo data (skipped if it's already there)"
-node "$ROOT/scripts/seed-demo.mjs"
+node "$ROOT/scripts/seed-demo.mjs" "$CT_API"
 
 say "CT is running"
 cat <<'INFO'
