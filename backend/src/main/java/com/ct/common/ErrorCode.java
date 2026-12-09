@@ -18,12 +18,12 @@ public enum ErrorCode {
     INVALID_ROLE(HttpStatus.BAD_REQUEST, "SUPPLIER can't be a member; add them as a supplier instead"),
     INVALID_SUPPLY_ITEM(HttpStatus.BAD_REQUEST, "One or more items are not in the allowed supply list"),
     INVALID_PROJECT_ATTRIBUTE(HttpStatus.BAD_REQUEST, "One or more detail fields are not in the allowed list"),
-    INVALID_DATE_RANGE(HttpStatus.BAD_REQUEST, "targetEndDate can't be before startDate"),
+    INVALID_DATE_RANGE(HttpStatus.BAD_REQUEST, "The end date can't be before the start date"),
     INVALID_UNIT(HttpStatus.BAD_REQUEST, "Unit is not in the allowed list"),
     INVALID_PAYMENT_MODE(HttpStatus.BAD_REQUEST, "Payment mode is not in the allowed list"),
     INVALID_PAYMENT_TARGET(HttpStatus.BAD_REQUEST, "Give exactly one of orderId or milestoneId"),
     FLOORS_REQUIRED(HttpStatus.BAD_REQUEST, "floors is required for a NEW_BUILD project"),
-    INVALID_PAYEE(HttpStatus.BAD_REQUEST, "Payee must be an active member of the project other than an owner"),
+    INVALID_PAYEE(HttpStatus.BAD_REQUEST, "The other party must be an active member of the project other than an owner"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
     // 401 Unauthorized
@@ -42,6 +42,7 @@ public enum ErrorCode {
     SUPPLIER_NOT_FOUND(HttpStatus.NOT_FOUND, "Supplier not found"),
     STAGE_NOT_FOUND(HttpStatus.NOT_FOUND, "Stage not found"),
     MILESTONE_NOT_FOUND(HttpStatus.NOT_FOUND, "Milestone not found"),
+    AGREEMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Agreement not found"),
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "Order not found"),
     ORDER_LINE_NOT_FOUND(HttpStatus.NOT_FOUND, "Order line not found"),
 
@@ -57,6 +58,7 @@ public enum ErrorCode {
     INVALID_STATUS_CHANGE(HttpStatus.CONFLICT,
             "Use Start to begin a project; a started project can't go back to PLANNING"),
     INVALID_MILESTONE_STATE(HttpStatus.CONFLICT, "This milestone can't do that in its current state"),
+    INVALID_AGREEMENT_STATE(HttpStatus.CONFLICT, "This agreement can't do that in its current state"),
     INVALID_STAGE_STATE(HttpStatus.CONFLICT, "This stage can't do that in its current state"),
     STAGE_SIGNOFF_REQUIRED(HttpStatus.CONFLICT, "This stage needs a sign-off before it can be marked done"),
     STAGE_WAIT_PENDING(HttpStatus.CONFLICT, "This stage's waiting time (e.g. curing) isn't over yet"),

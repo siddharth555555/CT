@@ -54,10 +54,11 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
                 .andExpect(status().isNotFound())
                 .andExpect(code("ORDER_NOT_FOUND"));
         mvc.perform(get("/projects/{id}/orders", projectId).header("Authorization", bearer(otherSupplier)))
-                .andExpect(jsonPath("$", hasSize(0)));
+                .andExpect(jsonPath("$.items", hasSize(0)))
+                .andExpect(jsonPath("$.total").value(0));
         mvc.perform(get("/projects/{id}/orders", projectId).header("Authorization", bearer(supplier)))
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].money.total").value(160000));
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].money.total").value(160000));
 
         // Delivery only after the supplier accepts
         deliver(supplier, projectId, orderId, cementLine, "{\"quantity\":10}")
@@ -129,7 +130,8 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.money.balance").value(0));
 
         mvc.perform(get("/projects/{id}/payments", projectId).header("Authorization", bearer(owner)))
-                .andExpect(jsonPath("$", hasSize(2)));
+                .andExpect(jsonPath("$.items", hasSize(2)))
+                .andExpect(jsonPath("$.sum").isNumber());
         mvc.perform(get("/projects/{id}/payments", projectId).header("Authorization", bearer(contractor)))
                 .andExpect(status().isForbidden());
     }
@@ -196,9 +198,9 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.paidOn").value("2027-01-05"));
         mvc.perform(get("/projects/{id}/milestones", projectId).header("Authorization", bearer(contractor)))
-                .andExpect(jsonPath("$[0].money.paid").value(30000))
-                .andExpect(jsonPath("$[0].money.balance").value(70000))
-                .andExpect(jsonPath("$[0].money.status").value("ADVANCE_PAID"));
+                .andExpect(jsonPath("$.items[0].money.paid").value(30000))
+                .andExpect(jsonPath("$.items[0].money.balance").value(70000))
+                .andExpect(jsonPath("$.items[0].money.status").value("ADVANCE_PAID"));
         pay(owner, projectId, "{\"milestoneId\":" + milestoneId + ",\"orderId\":" + open
                 + ",\"amount\":1,\"mode\":\"CASH\",\"kind\":\"PART\"}")
                 .andExpect(code("INVALID_PAYMENT_TARGET"));
