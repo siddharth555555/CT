@@ -42,7 +42,11 @@ command -v mvn >/dev/null || fail "Maven not found (brew install maven)"
 command -v docker >/dev/null && docker info >/dev/null 2>&1 || fail "Docker Desktop is not running"
 command -v node >/dev/null || fail "Node.js not found (brew install node@22)"
 
-say "Starting Postgres (512 MB, 1 CPU)"
+# Own port, so a Postgres already installed on this machine (usually on 5432) doesn't get in the way.
+export CT_DB_PORT="${CT_DB_PORT:-55432}"
+export DB_URL="jdbc:postgresql://localhost:${CT_DB_PORT}/ct"
+
+say "Starting Postgres on :${CT_DB_PORT} (512 MB, 1 CPU)"
 (cd "$ROOT/backend" && docker compose up -d --wait)
 
 say "Building the backend (tests skipped; run backend/local-check.sh for those)"

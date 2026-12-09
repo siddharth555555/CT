@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: ct
       POSTGRES_PASSWORD: ct
     ports:
-      - "5432:5432"
+      - "${CT_DB_PORT:-5432}:5432"   # host port; run-local.sh uses 55432 to avoid a Postgres already on 5432
     volumes:
       - ct-pgdata:/var/lib/postgresql/data
     command:
