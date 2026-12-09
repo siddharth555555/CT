@@ -53,11 +53,15 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `GET /projects/{id}/suppliers` | Members with `VIEW_PROJECT` |
 | `POST /projects/{id}/suppliers`, `DELETE /projects/{id}/suppliers/{supplierId}` | Members with `MANAGE_SUPPLIERS` |
 | `GET /me/supplier` | A logged-in supplier: their projects (name only) and all items merged |
-| `POST /projects/{id}/start` | `START_PROJECT` (OWNER, ENGINEER, SUPERVISOR, CONTRACTOR): ACTIVE, start date, stages created |
-| `GET /projects/{id}/stages` / `PUT .../stages/{stageId}` | `VIEW_PROJECT` / `UPDATE_STAGE` |
-| `POST /projects/{id}/milestones` | `MANAGE_MILESTONES` (OWNER) |
+| `POST /projects/{id}/start` | `START_PROJECT` (OWNER, ENGINEER, SUPERVISOR, CONTRACTOR): site work begins, ACTIVE |
+| `GET /projects/{id}/stages` | `VIEW_PROJECT`: the plan (exists from project creation) |
+| `PUT .../stages/{stageId}` | `UPDATE_STAGE`, and the caller must be OWNER or the stage's own role |
+| `POST .../stages/{stageId}/sign-off` | `SIGN_OFF`, and the caller's role must be the stage's sign-off role |
+| `PUT .../stages/{stageId}/plan` | `EDIT_PROJECT`: planned start / end |
+| `POST /projects/{id}/milestones`, `PUT .../{id}` | `PROPOSE_MILESTONE`: owner or the payee proposes / revises terms |
+| `POST .../milestones/{id}/accept` / `decline` | `PROPOSE_MILESTONE`: the side that didn't propose |
 | `GET /projects/{id}/milestones` | `VIEW_PROJECT`; each shows amount, paid, balance |
-| `POST .../milestones/{id}/request` / `approve` / `reject` | `REQUEST_MILESTONE` (contractor) / `APPROVE_MILESTONE` (owner) |
+| `POST .../milestones/{id}/request` / `approve` / `reject` | `REQUEST_MILESTONE` (payee only) / `APPROVE_MILESTONE` (owner) |
 | `POST /projects/{id}/orders` / `.../cancel` | `PLACE_ORDER` (OWNER, CONTRACTOR) |
 | `GET /projects/{id}/orders[/{orderId}]` | `VIEW_ORDERS`; a supplier sees only their own orders |
 | `POST .../orders/{id}/accept` / `reject` | `RESPOND_ORDER` (supplier, or OWNER for a contact-only supplier) |
@@ -98,8 +102,9 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 - `project_member`: project, user, role, removed_at (one row per person per project)
 - `supplier`: phone, name, user (null until they log in); shared across projects
 - `project_supplier`: project, supplier, removed_at; items in `project_supplier_item`
-- `project_stage`: project, stage_code, seq, status, started_on, completed_on (created from `stages.<TYPE>` on start)
-- `milestone`: project, stage (optional), title, amount, status, requested/decided by + at
+- `stage_template`: the standard plan per project type (phase, code, order, floor cycle, role, sign-off role, wait days)
+- `project_stage`: project, phase, stage_code, floor, seq, role, sign-off role, wait days, status, dates, planned dates, signed off by/at (built from `stage_template` when the project is created; follows `floors`)
+- `milestone`: project, payee, stage (optional), title, amount, status, proposed / agreed / requested / decided by + at
 - `purchase_order`: project, supplier, status, notes
 - `order_line`: item, unit, quantity, rate, delivered_qty, delivered_on, delivery_status, confirmed by/at, bill_no, bill_date
 - `payment`: project, order OR milestone, amount, paid_on, mode, kind (ADVANCE/PART/FINAL), reference, note
@@ -107,7 +112,7 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V6`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `stages.NEW_BUILD`, `stages.RENOVATION`.
+Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V7`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`. Stage plans are in the `stage_template` table.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
 - Every row is validated at startup; the app won't start if any are wrong.
@@ -124,7 +129,7 @@ Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_
 | `user` | Users, login, `/me` (`dto/` for requests and responses) |
 | `project` | Projects and members (`dto/` for requests and responses) |
 | `supplier` | Suppliers and project linking |
-| `stage` | Project stages (stage tracker) |
+| `stage` | Stage templates and project stage plans (stage tracker) |
 | `milestone` | Payment milestones |
 | `order` | Orders, lines (delivery + bill tracking), stock |
 | `payment` | Payment ledger and paid/balance summaries |
