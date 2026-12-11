@@ -1,5 +1,6 @@
 package com.ct.order;
 
+import com.ct.attachment.AttachmentRepository;
 import com.ct.common.ApiException;
 import com.ct.common.Codes;
 import com.ct.common.Dates;
@@ -59,16 +60,18 @@ public class OrderService {
     private final ConfigService configService;
     private final ProjectAccess access;
     private final PaymentService paymentService;
+    private final AttachmentRepository attachments;
 
     public OrderService(PurchaseOrderRepository orders, ProjectRepository projects,
                         ProjectSupplierRepository projectSuppliers, ConfigService configService,
-                        ProjectAccess access, PaymentService paymentService) {
+                        ProjectAccess access, PaymentService paymentService, AttachmentRepository attachments) {
         this.orders = orders;
         this.projects = projects;
         this.projectSuppliers = projectSuppliers;
         this.configService = configService;
         this.access = access;
         this.paymentService = paymentService;
+        this.attachments = attachments;
     }
 
     /**
@@ -149,10 +152,12 @@ public class OrderService {
                 .forEach(o -> loaded.put(o.getId(), o));
         boolean seesAllMoney = access.has(projectId, Permission.VIEW_PAYMENTS);
         Map<Long, BigDecimal> paid = paymentService.paidByOrder(projectId);
+        var files = attachments.forOrderLines(loaded.values().stream()
+                .flatMap(o -> o.getLines().stream()).map(OrderLine::getId).toList());
         List<OrderResponse> items = page.getContent().stream()
                 .map(o -> loaded.get(o.getId()))
                 .map(o -> OrderResponse.from(o, seesAllMoney || isOwn(o)
-                        ? paymentService.forOrder(o, paid.getOrDefault(o.getId(), BigDecimal.ZERO)) : null, null))
+                        ? paymentService.forOrder(o, paid.getOrDefault(o.getId(), BigDecimal.ZERO)) : null, null, files))
                 .toList();
         return PageResponse.of(page, items, null);
     }
@@ -236,14 +241,30 @@ public class OrderService {
 
     private OrderResponse detail(Long projectId, PurchaseOrder order) {
         boolean seesMoney = access.has(projectId, Permission.VIEW_PAYMENTS) || isOwn(order);
+        var files = attachments.forOrderLines(order.getLines().stream().map(OrderLine::getId).toList());
         return seesMoney
-                ? OrderResponse.from(order, paymentService.forOrder(order), paymentService.listForOrder(order.getId()))
-                : OrderResponse.from(order, null, null);
+                ? OrderResponse.from(order, paymentService.forOrder(order),
+                        paymentService.listForOrder(order.getId()), files)
+                : OrderResponse.from(order, null, null, files);
     }
 
-    /** The order, if the caller may see it: members see all, a supplier only their own (else 404). */
-    private PurchaseOrder visibleOrder(Long projectId, Long orderId) {
-        PurchaseOrder order = orders.getOrThrow(orderId, projectId);
+    /**
+     * The order, if the caller may see it: members see all, a supplier only their own (else 404).
+     * Also used by attachments, so a supplier can't reach another supplier's photos or bills.
+     */
+    @Transactional(readOnly = true)
+    public PurchaseOrder visibleOrder(Long projectId, Long orderId) {
+        return requireVisible(projectId, orders.getOrThrow(orderId, projectId));
+    }
+
+    /** The order holding a line, with the same visibility rule as {@link #visibleOrder}. */
+    @Transactional(readOnly = true)
+    public PurchaseOrder visibleOrderOfLine(Long projectId, Long lineId) {
+        return requireVisible(projectId, orders.findByLines_IdAndProjectId(lineId, projectId)
+                .orElseThrow(() -> new ApiException(ErrorCode.ORDER_LINE_NOT_FOUND)));
+    }
+
+    private PurchaseOrder requireVisible(Long projectId, PurchaseOrder order) {
         if (isSupplier(projectId) && !isOwn(order)) {
             throw new ApiException(ErrorCode.ORDER_NOT_FOUND);
         }

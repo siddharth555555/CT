@@ -1,0 +1,64 @@
+package com.ct.attachment;
+
+import com.ct.attachment.dto.AttachmentResponse;
+import com.ct.common.ApiException;
+import com.ct.common.ErrorCode;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Live (not removed) attachments, read by target. The {@code for*} methods load a whole page's
+ * attachments in one query and group them by target id, for list responses.
+ */
+public interface AttachmentRepository extends JpaRepository<Attachment, Long> {
+
+    List<Attachment> findByOrderLineIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> orderLineIds);
+
+    List<Attachment> findByStageIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> stageIds);
+
+    List<Attachment> findByMilestoneIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> milestoneIds);
+
+    long countByOrderLineIdAndPurposeAndRemovedAtIsNull(Long orderLineId, AttachmentPurpose purpose);
+
+    long countByStageIdAndRemovedAtIsNull(Long stageId);
+
+    long countByMilestoneIdAndRemovedAtIsNull(Long milestoneId);
+
+    Optional<Attachment> findByIdAndProjectIdAndRemovedAtIsNull(Long id, Long projectId);
+
+    /** A live attachment of this project, or ATTACHMENT_NOT_FOUND. */
+    default Attachment getOrThrow(Long id, Long projectId) {
+        return findByIdAndProjectIdAndRemovedAtIsNull(id, projectId)
+                .orElseThrow(() -> new ApiException(ErrorCode.ATTACHMENT_NOT_FOUND));
+    }
+
+    /** Order line id -> its attachments (delivery photos and bills), oldest first. */
+    default Map<Long, List<AttachmentResponse>> forOrderLines(Collection<Long> orderLineIds) {
+        return orderLineIds.isEmpty() ? Map.of()
+                : group(findByOrderLineIdInAndRemovedAtIsNullOrderByIdAsc(orderLineIds), Attachment::getOrderLineId);
+    }
+
+    /** Stage id -> its attachments, oldest first. */
+    default Map<Long, List<AttachmentResponse>> forStages(Collection<Long> stageIds) {
+        return stageIds.isEmpty() ? Map.of()
+                : group(findByStageIdInAndRemovedAtIsNullOrderByIdAsc(stageIds), Attachment::getStageId);
+    }
+
+    /** Milestone id -> its attachments, oldest first. */
+    default Map<Long, List<AttachmentResponse>> forMilestones(Collection<Long> milestoneIds) {
+        return milestoneIds.isEmpty() ? Map.of()
+                : group(findByMilestoneIdInAndRemovedAtIsNullOrderByIdAsc(milestoneIds), Attachment::getMilestoneId);
+    }
+
+    private static Map<Long, List<AttachmentResponse>> group(List<Attachment> rows, Function<Attachment, Long> key) {
+        return rows.stream().collect(Collectors.groupingBy(key, LinkedHashMap::new,
+                Collectors.mapping(AttachmentResponse::from, Collectors.toList())));
+    }
+}

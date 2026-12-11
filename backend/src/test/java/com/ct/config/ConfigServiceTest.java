@@ -22,6 +22,9 @@ class ConfigServiceTest {
         rows.put("supply.units", "BAG, TON");
         rows.put("payment.modes", "UPI, CASH");
         rows.put("project.attributes", "CITY, PLOT_SIZE");
+        rows.put("attachment.types", "image/jpeg, application/pdf");
+        rows.put("attachment.max-mb", "10");
+        rows.put("attachment.max-per-item", "10");
         for (Role role : Role.values()) {
             rows.put("rbac.role." + role, "VIEW_PROJECT");
         }
@@ -72,5 +75,21 @@ class ConfigServiceTest {
         assertThat(ConfigService.validate(rows))
                 .anyMatch(error -> error.contains("auth.token-ttl-days"))
                 .anyMatch(error -> error.contains("'auth/login' must start with /"));
+    }
+
+    @Test
+    void reportsBadAttachmentRules() {
+        Map<String, String> rows = validRows();
+        rows.put("attachment.types", "image/jpeg,video/mp4");
+        rows.put("attachment.max-mb", "500");
+        rows.put("attachment.max-per-item", "many");
+
+        assertThat(ConfigService.validate(rows))
+                .anyMatch(error -> error.contains("'video/mp4'"))
+                .anyMatch(error -> error.contains("attachment.max-mb must be a whole number from 1 to 50"))
+                .anyMatch(error -> error.contains("attachment.max-per-item"));
+
+        rows.remove("attachment.types");
+        assertThat(ConfigService.validate(rows)).anyMatch(error -> error.contains("attachment.types is missing"));
     }
 }

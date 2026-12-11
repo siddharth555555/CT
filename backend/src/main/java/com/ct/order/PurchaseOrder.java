@@ -121,7 +121,8 @@ public class PurchaseOrder extends BaseEntity {
         return sum;
     }
 
-    private OrderLine line(Long lineId) {
+    /** One of this order's lines, or ORDER_LINE_NOT_FOUND. */
+    public OrderLine line(Long lineId) {
         return lines.stream().filter(l -> l.getId().equals(lineId)).findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.ORDER_LINE_NOT_FOUND));
     }
