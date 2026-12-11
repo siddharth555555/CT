@@ -15,7 +15,7 @@ import java.util.List;
  * @param attachments the payee's proof of work for the payment request, oldest first
  */
 public record MilestoneResponse(Long id, String title, BigDecimal amount, Long payeeUserId, String payeeName,
-                                Long stageId, String stageCode, Integer stageFloor, String terms, int roundNo,
+                                Long stageId, String stageCode, Integer stageFloor, String stageName, String terms, int roundNo,
                                 MilestoneStatus status, Long proposedBy, Long agreedBy, Instant agreedAt,
                                 Long requestedBy, Instant requestedAt, Long decidedBy, Instant decidedAt,
                                 String decisionNote, Instant createdAt, PaymentSummary money,
@@ -28,6 +28,7 @@ public record MilestoneResponse(Long id, String title, BigDecimal amount, Long p
                 m.getStage() == null ? null : m.getStage().getId(),
                 m.getStage() == null ? null : m.getStage().getStageCode(),
                 m.getStage() == null ? null : m.getStage().getFloor(),
+                m.getStage() == null ? null : m.getStage().getName(),
                 m.getTerms(), m.getRoundNo(), m.getStatus(), m.getProposedBy(), m.getAgreedBy(), m.getAgreedAt(),
                 m.getRequestedBy(), m.getRequestedAt(), m.getDecidedBy(), m.getDecidedAt(), m.getDecisionNote(),
                 m.getCreatedAt(), money, attachments);

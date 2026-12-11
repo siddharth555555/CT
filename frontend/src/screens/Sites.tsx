@@ -4,7 +4,7 @@ import { api, type ContractType, type ProjectSummary, type ProjectType } from '.
 import { go, useAction } from '../hooks'
 import { roleName } from '../format'
 import { ErrorText, Page } from '../ui'
-import { Icon, Sheet } from '../shell'
+import { Icon, Sheet, Select } from '../shell'
 
 const statusWord = { PLANNING: 'Planning', ACTIVE: 'Work going on', ON_HOLD: 'On hold', COMPLETED: 'Handed over' } as const
 const statusTone = { PLANNING: 'good', ACTIVE: 'going', ON_HOLD: '', COMPLETED: 'good' } as const
@@ -77,10 +77,10 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
         <label>Name<input required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} placeholder="Sharma house" /></label>
         <div className="pair">
           <label>Type
-            <select value={type} onChange={(e) => setType(e.target.value as ProjectType)}>
+            <Select value={type} onChange={(v) => setType(v as ProjectType)}>
               <option value="NEW_BUILD">New build</option>
               <option value="RENOVATION">Renovation</option>
-            </select>
+            </Select>
           </label>
           {type === 'NEW_BUILD' && (
             <label>Floors<span className="hint">Ground = 1</span>
@@ -89,11 +89,11 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
           )}
         </div>
         <label>Contract
-          <select value={contractType} onChange={(e) => setContractType(e.target.value as ContractType)}>
+          <Select value={contractType} onChange={(v) => setContractType(v as ContractType)}>
             <option value="LABOUR_ONLY">Labour only (owner buys material)</option>
             <option value="LABOUR_MATERIAL">Labour and material</option>
             <option value="TURNKEY">Turnkey (fixed price, all in)</option>
-          </select>
+          </Select>
         </label>
         {as === 'CONTRACTOR' && (
           <div className="pair">

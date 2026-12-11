@@ -9,6 +9,7 @@ import com.ct.common.ApiException;
 import com.ct.common.Dates;
 import com.ct.common.ErrorCode;
 import com.ct.milestone.MilestoneRepository;
+import com.ct.milestone.MilestoneStatus;
 import com.ct.project.Project;
 import com.ct.project.ProjectRepository;
 import com.ct.project.ProjectStatus;
@@ -16,6 +17,7 @@ import com.ct.rbac.ProjectAccess;
 import com.ct.rbac.Role;
 import com.ct.security.CurrentUser;
 import com.ct.stage.dto.StagePlanRequest;
+import com.ct.stage.dto.StageRequest;
 import com.ct.stage.dto.StageResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,13 +25,18 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * A project's stage plan (roadmap F13): built from {@link StageTemplate} rows when the project is
  * created, kept in step with its type and floors, and moved forward by the people doing the work.
+ *
+ * <p>The owner or site lead (EDIT_PROJECT) fits the plan to the job: add, rename and re-gate, reorder, and
+ * skip or restore stages. Nothing is deleted by hand; skipped stages keep their history.
  */
 @Service
 public class StageService {
@@ -55,44 +62,182 @@ public class StageService {
     }
 
     /**
-     * Makes the project's stages match its type's template and floor count: adds missing stages,
-     * removes extra ones and renumbers the rest. Used on create and on every details change.
+     * Makes the project's standard stages match its type's template and floor count: adds missing ones,
+     * deletes extra ones, keeps everything else. Used on create and on every details change.
+     *
+     * <p>People's changes survive: stages they added stay, skipped stages stay skipped (and aren't
+     * re-added), and the current order is kept. A new standard stage goes right after the stage before it
+     * in the template (e.g. COLUMNS floor 2 after SLAB floor 1).
      *
      * @throws ApiException PLAN_CHANGE_BLOCKED if a stage to remove has started or has milestones
      */
     @Transactional
     public void syncPlan(Project project) {
         List<Slot> wanted = wantedSlots(project);
-        Map<String, ProjectStage> existing = new HashMap<>();
-        for (ProjectStage stage : stages.findByProjectIdOrderBySeqAsc(project.getId())) {
-            existing.put(key(stage.getStageCode(), stage.getFloor()), stage);
-        }
-
+        Set<String> wantedKeys = new HashSet<>();
         for (Slot slot : wanted) {
-            existing.remove(key(slot.template().getStageCode(), slot.floor()));
+            wantedKeys.add(key(slot.template().getStageCode(), slot.floor()));
         }
-        for (ProjectStage extra : existing.values()) {
-            if (extra.getStatus() != StageStatus.NOT_STARTED || milestones.existsByStageId(extra.getId())) {
+        List<ProjectStage> plan = new ArrayList<>(stages.findByProjectIdOrderBySeqAsc(project.getId()));
+        List<ProjectStage> extras = plan.stream()
+                .filter(s -> !s.isCustom() && !wantedKeys.contains(key(s.getStageCode(), s.getFloor())))
+                .toList();
+        for (ProjectStage extra : extras) {
+            boolean untouched = extra.getStatus() == StageStatus.NOT_STARTED
+                    || extra.getStatus() == StageStatus.SKIPPED;
+            if (!untouched || milestones.existsByStageId(extra.getId())) {
                 throw new ApiException(ErrorCode.PLAN_CHANGE_BLOCKED);
             }
         }
-        stages.deleteAll(existing.values());
+        stages.deleteAll(extras);
         stages.flush();
+        plan.removeAll(extras);
 
-        Map<String, ProjectStage> kept = new HashMap<>();
-        for (ProjectStage stage : stages.findByProjectIdOrderBySeqAsc(project.getId())) {
-            kept.put(key(stage.getStageCode(), stage.getFloor()), stage);
-        }
-        int seq = 1;
-        for (Slot slot : wanted) {
-            ProjectStage stage = kept.get(key(slot.template().getStageCode(), slot.floor()));
-            if (stage == null) {
-                stages.save(new ProjectStage(project, slot.template(), slot.floor(), seq));
-            } else {
-                stage.renumber(seq);
+        Map<String, ProjectStage> standard = new HashMap<>();
+        for (ProjectStage stage : plan) {
+            if (!stage.isCustom()) {
+                standard.put(key(stage.getStageCode(), stage.getFloor()), stage);
             }
-            seq++;
         }
+        ProjectStage previous = null;
+        for (Slot slot : wanted) {
+            ProjectStage stage = standard.get(key(slot.template().getStageCode(), slot.floor()));
+            if (stage == null) {
+                stage = new ProjectStage(project, slot.template(), slot.floor(), 0);
+                plan.add(previous == null ? 0 : plan.indexOf(previous) + 1, stage);
+            }
+            previous = stage;
+        }
+        renumber(plan);
+        stages.saveAll(plan);
+    }
+
+    /**
+     * Adds a stage of the site's own, e.g. "Borewell" or "Compound wall", after {@code afterStageId} (or
+     * first). It takes the phase of the stage before it, so a stage put among the planning stages can
+     * move before the site starts.
+     *
+     * @throws ApiException PROJECT_COMPLETED after handover; STAGE_AFTER_HANDOVER if put after HANDOVER;
+     *                      INVALID_STAGE_ROLE for a viewer or supplier role; STAGE_NOT_FOUND
+     */
+    @Transactional
+    public StageResponse add(Long projectId, StageRequest request) {
+        Project project = projects.getOrThrow(projectId);
+        project.requireNotCompleted();
+        requireWorkingRoles(request);
+        List<ProjectStage> plan = new ArrayList<>(stages.findByProjectIdOrderBySeqAsc(projectId));
+        int at = 0;
+        StagePhase phase = plan.isEmpty() ? StagePhase.PLANNING : plan.getFirst().getPhase();
+        if (request.afterStageId() != null) {
+            ProjectStage after = stages.getOrThrow(request.afterStageId(), projectId);
+            if (HANDOVER.equals(after.getStageCode())) {
+                throw new ApiException(ErrorCode.STAGE_AFTER_HANDOVER);
+            }
+            at = plan.indexOf(after) + 1;
+            phase = after.getPhase();
+        }
+        long added = plan.stream().filter(ProjectStage::isCustom).count();
+        ProjectStage stage = new ProjectStage(project, ProjectStage.CUSTOM_PREFIX + (added + 1),
+                request.name().trim(), phase, request.floor(), 0, request.role(), request.signoffRole(),
+                request.waitDays());
+        plan.add(at, stage);
+        renumber(plan);
+        stages.saveAll(plan);
+        stages.flush();
+        audit.record(projectId, AuditTarget.STAGE, stage.getId(), AuditAction.ADDED, label(stage));
+        return saved(stage);
+    }
+
+    /**
+     * Renames a stage and sets who does it, who signs it off and its wait. A DONE stage only takes a new
+     * name; a new sign-off role clears a sign-off already given. {@code floor} and {@code afterStageId}
+     * are ignored (use move to reorder).
+     *
+     * @throws ApiException PROJECT_COMPLETED; INVALID_STAGE_STATE if a DONE stage's gates would change;
+     *                      INVALID_STAGE_ROLE; STAGE_NOT_FOUND
+     */
+    @Transactional
+    public StageResponse edit(Long projectId, Long stageId, StageRequest request) {
+        projects.getOrThrow(projectId).requireNotCompleted();
+        requireWorkingRoles(request);
+        ProjectStage stage = stages.getOrThrow(stageId, projectId);
+        String name = request.name().trim();
+        Changes changes = new Changes()
+                .field("name", stage.getName(), name)
+                .field("role", stage.getRole(), request.role())
+                .field("sign-off", stage.getSignoffRole(), request.signoffRole())
+                .field("wait days", stage.getWaitDays(), request.waitDays());
+        String label = label(stage);
+        stage.edit(name, request.role(), request.signoffRole(), request.waitDays());
+        audit.record(projectId, AuditTarget.STAGE, stageId, AuditAction.UPDATED,
+                changes.text() == null ? label : label + ": " + changes.text());
+        return saved(stage);
+    }
+
+    /**
+     * Takes a stage out of this site's plan (status SKIPPED; nothing is deleted, and a floor or type change
+     * won't bring it back).
+     *
+     * @throws ApiException PROJECT_COMPLETED; INVALID_STAGE_STATE for HANDOVER (it completes the site);
+     *                      STAGE_HAS_PROGRESS if started or done; STAGE_HAS_PAYMENT if a payment term
+     *                      that isn't declined or withdrawn is tied to it; STAGE_NOT_FOUND
+     */
+    @Transactional
+    public StageResponse skip(Long projectId, Long stageId) {
+        projects.getOrThrow(projectId).requireNotCompleted();
+        ProjectStage stage = stages.getOrThrow(stageId, projectId);
+        if (HANDOVER.equals(stage.getStageCode())) {
+            throw new ApiException(ErrorCode.INVALID_STAGE_STATE);
+        }
+        if (milestones.existsByStageIdAndStatusNotIn(stageId,
+                List.of(MilestoneStatus.DECLINED, MilestoneStatus.WITHDRAWN))) {
+            throw new ApiException(ErrorCode.STAGE_HAS_PAYMENT);
+        }
+        stage.skip();
+        audit.record(projectId, AuditTarget.STAGE, stageId, AuditAction.SKIPPED, label(stage));
+        return saved(stage);
+    }
+
+    /** Brings a skipped stage back as NOT_STARTED. @throws ApiException INVALID_STAGE_STATE if not skipped */
+    @Transactional
+    public StageResponse restore(Long projectId, Long stageId) {
+        projects.getOrThrow(projectId).requireNotCompleted();
+        ProjectStage stage = stages.getOrThrow(stageId, projectId);
+        stage.restore();
+        audit.record(projectId, AuditTarget.STAGE, stageId, AuditAction.RESTORED, label(stage));
+        return saved(stage);
+    }
+
+    /**
+     * Swaps a stage with the nearest stage above ({@code up}) or below it that isn't skipped. Moving the
+     * first stage up or the last down does nothing.
+     *
+     * @throws ApiException PROJECT_COMPLETED; STAGE_AFTER_HANDOVER if HANDOVER would stop being last
+     *                      (among stages not skipped); STAGE_NOT_FOUND
+     */
+    @Transactional
+    public StageResponse move(Long projectId, Long stageId, boolean up) {
+        projects.getOrThrow(projectId).requireNotCompleted();
+        ProjectStage stage = stages.getOrThrow(stageId, projectId);
+        List<ProjectStage> plan = new ArrayList<>(stages.findByProjectIdOrderBySeqAsc(projectId));
+        int from = plan.indexOf(stage);
+        int to = from;
+        do {
+            to += up ? -1 : 1;
+        } while (to >= 0 && to < plan.size() && plan.get(to).getStatus() == StageStatus.SKIPPED);
+        if (to < 0 || to >= plan.size()) {
+            return saved(stage);
+        }
+        ProjectStage other = plan.get(to);
+        if (HANDOVER.equals(stage.getStageCode()) || HANDOVER.equals(other.getStageCode())) {
+            throw new ApiException(ErrorCode.STAGE_AFTER_HANDOVER);
+        }
+        plan.set(to, stage);
+        plan.set(from, other);
+        renumber(plan);
+        audit.record(projectId, AuditTarget.STAGE, stageId, AuditAction.MOVED,
+                label(stage) + (up ? " before " : " after ") + label(other));
+        return saved(stage);
     }
 
     /** The plan in order. */
@@ -161,12 +306,29 @@ public class StageService {
         return saved(stage);
     }
 
-    /** "SLAB floor 1" or "EXCAVATION", for audit details. */
     /** The last stage of every plan; once DONE, the site is handed over. */
     private static final String HANDOVER = "HANDOVER";
 
+    /** "SLAB floor 1", "Borewell" or "EXCAVATION", for audit details. */
     private static String label(ProjectStage stage) {
-        return stage.getStageCode() + (stage.getFloor() == null ? "" : " floor " + stage.getFloor());
+        String name = stage.getName() != null ? stage.getName() : stage.getStageCode();
+        return name + (stage.getFloor() == null ? "" : " floor " + stage.getFloor());
+    }
+
+    /** A stage's work and sign-off go to people who work on the site. */
+    private static void requireWorkingRoles(StageRequest request) {
+        for (Role r : new Role[] {request.role(), request.signoffRole()}) {
+            if (r == Role.VIEWER || r == Role.SUPPLIER) {
+                throw new ApiException(ErrorCode.INVALID_STAGE_ROLE);
+            }
+        }
+    }
+
+    private static void renumber(List<ProjectStage> plan) {
+        int seq = 1;
+        for (ProjectStage stage : plan) {
+            stage.renumber(seq++);
+        }
     }
 
     /** PLANNING stages work while the project is PLANNING or ACTIVE; others only while ACTIVE. */

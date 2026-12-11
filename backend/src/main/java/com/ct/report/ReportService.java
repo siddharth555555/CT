@@ -118,8 +118,8 @@ public class ReportService {
             boolean started = date.equals(s.getStartedOn());
             boolean finished = date.equals(s.getCompletedOn());
             if (started || finished) {
-                changed.add(new SummaryResponse.StageChange(s.getId(), s.getStageCode(), s.getFloor(), s.getStatus(),
-                        started, finished));
+                changed.add(new SummaryResponse.StageChange(s.getId(), s.getStageCode(), s.getName(), s.getFloor(),
+                        s.getStatus(), started, finished));
             }
         }
         List<PaymentResponse> paid = null;

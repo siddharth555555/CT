@@ -26,5 +26,8 @@ public enum AuditAction {
     CONFIRMED,
     DISPUTED,
     BILL_SET,
-    SAVED
+    SAVED,
+    SKIPPED,
+    RESTORED,
+    MOVED
 }

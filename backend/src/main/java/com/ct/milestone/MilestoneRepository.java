@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.util.Collection;
 import java.util.Optional;
 
 public interface MilestoneRepository extends JpaRepository<Milestone, Long>, JpaSpecificationExecutor<Milestone> {
@@ -23,6 +24,9 @@ public interface MilestoneRepository extends JpaRepository<Milestone, Long>, Jpa
 
     /** Used before removing a stage from the plan. */
     boolean existsByStageId(Long stageId);
+
+    /** Used before skipping a stage: a declined or withdrawn term doesn't hold it. */
+    boolean existsByStageIdAndStatusNotIn(Long stageId, Collection<MilestoneStatus> statuses);
 
     /** A milestone of this project, or MILESTONE_NOT_FOUND (also when it belongs to another project). */
     default Milestone getOrThrow(Long id, Long projectId) {

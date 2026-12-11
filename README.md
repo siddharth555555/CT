@@ -105,6 +105,11 @@ for `otp.expiry-minutes` (10, else `OTP_EXPIRED`), with `otp.max-attempts` wrong
 | `PUT .../stages/{stageId}` | `UPDATE_STAGE`, and the caller must be OWNER or the stage's own role. HANDOVER marked DONE makes the site COMPLETED (history: PROJECT COMPLETED); a completed site takes no stage moves, daily logs, orders or trucks (`PROJECT_COMPLETED`), payments still go in. An owner or site lead can set it back to ACTIVE with `PUT /projects/{id}` |
 | `POST .../stages/{stageId}/sign-off` | `SIGN_OFF`, and the caller's role must be the stage's sign-off role |
 | `PUT .../stages/{stageId}/plan` | `EDIT_PROJECT`: planned start / end |
+| `POST .../stages` | `EDIT_PROJECT` (owner or site lead): add a stage of the site's own. Body `{name, role, signoffRole?, waitDays, floor?, afterStageId?}`; code `CUSTOM_<n>`, phase of the stage before it. Not after HANDOVER (`STAGE_AFTER_HANDOVER`); role and sign-off role not VIEWER or SUPPLIER (`INVALID_STAGE_ROLE`) |
+| `PUT .../stages/{stageId}/details` | `EDIT_PROJECT`: name, role, sign-off role, wait days (same body). A DONE stage only takes a new name (`INVALID_STAGE_STATE`); a new sign-off role clears a sign-off already given |
+| `DELETE .../stages/{stageId}` | `EDIT_PROJECT`: remove from this site's plan = status SKIPPED (nothing deleted). Only NOT_STARTED (`STAGE_HAS_PROGRESS`), not HANDOVER, not while a payment term other than declined / withdrawn is tied to it (`STAGE_HAS_PAYMENT`). Skipped stages take no status change, photos or new payment terms |
+| `POST .../stages/{stageId}/restore` | `EDIT_PROJECT`: SKIPPED back to NOT_STARTED |
+| `POST .../stages/{stageId}/move-up`, `/move-down` | `EDIT_PROJECT`: swap with the nearest stage that isn't skipped; HANDOVER stays last (`STAGE_AFTER_HANDOVER`) |
 | `POST /projects/{id}/milestones` | `PROPOSE_TERMS`: owner or the payee proposes (round 1) |
 | `POST .../milestones/{id}/counter` / `accept` / `decline` | `PROPOSE_TERMS`: the side answering the current round; counter = changed terms, the next round |
 | `POST .../milestones/{id}/withdraw` | `PROPOSE_TERMS`: the side that sent the current round |
@@ -240,7 +245,7 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 - `supplier`: phone, name, user (null until they log in); shared across projects
 - `project_supplier`: project, supplier, removed_at; items in `project_supplier_item`
 - `stage_template`: the standard plan per project type (phase, code, order, floor cycle, role, sign-off role, wait days)
-- `project_stage`: project, phase, stage_code, floor, seq, role, sign-off role, wait days, status, dates, planned dates, signed off by/at (built from `stage_template` when the project is created; follows `floors`)
+- `project_stage`: project, phase, stage_code, name, floor, seq, role, sign-off role, wait days, status (NOT_STARTED / IN_PROGRESS / DONE / SKIPPED), dates, planned dates, signed off by/at. Built from `stage_template` when the project is created and follows `floors` / type, but keeps the site's own changes: added stages (`name` set, code `CUSTOM_<n>`), renames, skips and order
 - `milestone`: project, payee, stage (optional), title, amount, terms text, round_no, status, proposed / agreed / requested / decided by + at
 - `agreement`: project, party, title, terms text, amount (optional), round_no, status, proposed / agreed / decided by + at
 - `terms_round`: one row per round of a milestone OR an agreement: round_no, title, amount, stage, terms, note; `created_by` = who sent it
@@ -315,7 +320,7 @@ the site dropdown and every page of the site, and cards side by side.
 | `#/` | Your sites as cards with a status; "New site" opens a sheet that asks contractor or owner first | `GET/POST /projects` |
 | `#/p/:id` | Overview: two big buttons ("Log today's material" for the contractor, "Truck arrived" for roles that record trucks, which opens a sheet), building progress drawn by floor with the stage in progress, "Needs you" with alerts, "Today on site" (any day), money with a paid bar and four figures, people with initials and "Invited, not joined yet" plus a WhatsApp invite button; links to Documents and History | project, stages, milestones, orders, members, suppliers, payments, alerts, summary |
 | `#/p/:id/log?date=` | Daily log: a − / number / + stepper per item on site with what's left, a warning when the number is more than the stock, "something else", note, site photos; past days beside it on a laptop | daily-logs, stock, suppliers, attachments |
-| `#/p/:id/stages[/:stageId]` | Stage plan: progress bar, the stage in progress, one card per phase with status pills; one stage with its gates (sign-off, wait days), start / sign off / mark done, photos for the check | `GET/PUT /stages`, `POST /sign-off`, attachments |
+| `#/p/:id/stages[/:stageId]` | Stage plan: progress bar, the stage in progress, one card per phase with status pills, "Not needed on this site" (skipped) with Bring back; owner or site lead: Add a stage (sheet) and Arrange or remove (move up / down, remove). One stage with its gates (sign-off, wait days), start / sign off / mark done, Edit stage / Remove from plan, photos for the check | `GET/PUT /stages`, `POST /sign-off`, add / details / remove / restore / move, attachments |
 | `#/p/:id/orders[/:orderId]` | Stock as bars with about how many days are left at the last week's use (from the daily log); "Truck arrived" sheet; orders with status pills; place an order; per line each truck with photos, where it was recorded, confirm (once it has a photo) / dispute / fix the count, and the owner's Reject on a confirmed truck; record a truck (adds the phone's location if allowed); bill details with amount and a "too high" warning, bill files; billed / paid / balance; record a payment | orders, stock, daily-logs, payments, attachments |
 | `#/p/:id/docs` | Document vault: search, category chips, older versions, dates; add a document (owner, contractor, architect, engineer) with "everyone" or "only me"; open, see versions, upload a new version, edit details, remove | documents, attachments |
 | `#/p/:id/history` | Owner only: every change with who and when; filter by kind of record, search, dates | history |
@@ -327,10 +332,11 @@ Code layout (`frontend/src`): `api.ts` (all endpoints and types, one error type 
 `format.ts` (₹ and date formats, names for codes), `rules.ts` (stage readiness, whose turn on terms, round diffs,
 "Needs you" with alerts), `hooks.ts` (route + URL query, load, paged load, action, the shell context: user, sites, open site), `filters.tsx` + `listing.ts` (the one filter
 bar: search, chips, dropdowns, date presets, sort; state kept in the URL), `terms.tsx` (round history, answer panel),
-`shell.tsx` (logo, line icons, styled dropdown, site dropdown, bottom sheet), `truck.tsx` ("Truck arrived" button and sheet),
+`shell.tsx` (logo, line icons, the themed dropdown `Select`: a field that opens its choices in the bottom sheet instead of the phone's native picker; site dropdown, bottom sheet), `truck.tsx` ("Truck arrived" button and sheet), `stageForm.tsx` (add / edit a stage sheet),
 `ui.tsx` (page frame with the phone top bar, bottom tabs, building section, stock bars), `attachments.tsx` (photo strip, full view, camera and file
 upload), `files.ts` (photos shrink to 1600 px JPEG in the browser before upload; files fetched with the token), `screens/` (one file per screen).
 Long lists (orders, payments, terms, agreements, documents) are filtered on the server; the stage plan (about 25 rows) in the browser.
+Skipped stages count nowhere (`inPlan` in `rules.ts`): not in progress, the building drawing or the stage pickers.
 Buttons follow the backend rules, but the backend still decides; its error message is shown next to the button.
 
 ## Hosting

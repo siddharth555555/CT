@@ -11,6 +11,7 @@ import { itemName, orderStatusName, unitName, units, qty, rupees } from '../form
 import { ErrorText, Loading, Page, ProjectTabs, StockBars } from '../ui'
 import { canRecordDelivery, perDayUse, trucksToCheck } from '../rules'
 import { TruckButton } from '../truck'
+import { Select } from '../shell'
 
 const statuses: OrderStatus[] = ['PLACED', 'ACCEPTED', 'PARTLY_DELIVERED', 'DELIVERED', 'REJECTED', 'CANCELLED']
 
@@ -111,25 +112,25 @@ function PlaceOrder({ projectId, suppliers }: { projectId: number; suppliers: Pr
       <summary>Place an order</summary>
       <form className="form" onSubmit={submit}>
         <label>Supplier
-          <select required value={supplierId} onChange={(e) => setSupplierId(e.target.value ? Number(e.target.value) : '')}>
+          <Select required value={supplierId} onChange={(v) => setSupplierId(v ? Number(v) : '')}>
             <option value="">Choose</option>
             {suppliers.map((s) => <option key={s.supplierId} value={s.supplierId}>{s.name ?? s.phone}</option>)}
-          </select>
+          </Select>
         </label>
         {lines.map((l, i) => (
           <fieldset key={i} className="form" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12, margin: 0 }}>
             <legend className="small muted">Item {i + 1}</legend>
             <div className="pair">
               <label>Item
-                <select required value={l.item} onChange={(e) => setLine(i, { item: e.target.value })}>
+                <Select required value={l.item} onChange={(v) => setLine(i, { item: v })}>
                   <option value="">Choose</option>
                   {items.map((it) => <option key={it} value={it}>{itemName(it)}</option>)}
-                </select>
+                </Select>
               </label>
               <label>Unit
-                <select value={l.unit} onChange={(e) => setLine(i, { unit: e.target.value })}>
+                <Select value={l.unit} onChange={(v) => setLine(i, { unit: v })}>
                   {units.map((u) => <option key={u} value={u}>{unitName(u)}</option>)}
-                </select>
+                </Select>
               </label>
             </div>
             <div className="pair">

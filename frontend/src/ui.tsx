@@ -91,7 +91,7 @@ function blockClass(s: Stage): string {
 }
 
 function blockLabel(s: Stage): string {
-  const name = stageCodeName(s.stageCode)
+  const name = s.name || stageCodeName(s.stageCode)
   if (s.status !== 'IN_PROGRESS' || !s.startedOn || s.waitDays === 0) return name
   const dayN = Math.min(daysBetween(s.startedOn, todayIso()) + 1, s.waitDays)
   return `${name}, day ${dayN} of ${s.waitDays}`

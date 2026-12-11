@@ -7,7 +7,7 @@ import { api, type ProjectSupplier } from './api'
 import { go, here, useAction } from './hooks'
 import { itemName, todayIso, unitName, units } from './format'
 import { ErrorText } from './ui'
-import { Icon, Sheet } from './shell'
+import { Icon, Sheet, Select } from './shell'
 
 export function TruckButton({ projectId, suppliers, secondary }: { projectId: number; suppliers: ProjectSupplier[]; secondary?: boolean }) {
   const [open, setOpen] = useState(false)
@@ -58,22 +58,22 @@ function TruckForm({ projectId, suppliers }: { projectId: number; suppliers: Pro
   return (
       <form className="form" onSubmit={submit}>
         <label>From
-          <select required value={supplierId} onChange={(e) => { setSupplierId(e.target.value ? Number(e.target.value) : ''); setItem('') }}>
+          <Select required value={supplierId} onChange={(v) => { setSupplierId(v ? Number(v) : ''); setItem('') }}>
             <option value="">Choose the supplier</option>
             {suppliers.map((s) => <option key={s.supplierId} value={s.supplierId}>{s.name ?? s.phone}</option>)}
-          </select>
+          </Select>
         </label>
         <div className="pair">
           <label>Item
-            <select required value={item} onChange={(e) => setItem(e.target.value)}>
+            <Select required value={item} onChange={(v) => setItem(v)}>
               <option value="">Choose</option>
               {items.map((it) => <option key={it} value={it}>{itemName(it)}</option>)}
-            </select>
+            </Select>
           </label>
           <label>Unit
-            <select value={unit} onChange={(e) => setUnit(e.target.value)}>
+            <Select value={unit} onChange={(v) => setUnit(v)}>
               {units.map((u) => <option key={u} value={u}>{unitName(u)}</option>)}
-            </select>
+            </Select>
           </label>
         </div>
         <div className="pair">

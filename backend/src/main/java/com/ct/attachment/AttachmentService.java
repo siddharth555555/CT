@@ -257,7 +257,7 @@ public class AttachmentService {
     }
 
     private static void requireOpen(ProjectStage stage) {
-        if (stage.getStatus() == StageStatus.DONE) {
+        if (stage.getStatus() == StageStatus.DONE || stage.getStatus() == StageStatus.SKIPPED) {
             throw new ApiException(ErrorCode.ATTACHMENT_LOCKED);
         }
     }

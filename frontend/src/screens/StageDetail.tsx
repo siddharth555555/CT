@@ -2,17 +2,22 @@
  * One stage: who does it, who checks it, its gates (sign-off, wait days), photos of the work and
  * linked payment terms.
  * Buttons follow the backend rules; the backend still decides and its error is shown if it refuses.
+ * The owner or site lead (`edit`) can also change the stage, remove it from the plan, or bring it back.
  */
+import { useState } from 'react'
 import { api, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
 import { day, milestoneStatusName, roleName, rupees, stageName, todayIso } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 import { readyOn, stageFilesOpen } from '../rules'
 import { Attachments } from '../attachments'
+import { StageSheet } from '../stageForm'
+import { inPlan } from '../rules'
 
-export default function StageDetail({ projectId, role, me, stageId, onChanged }: {
-  projectId: number; role: Role; me: number; stageId: number; onChanged: () => void
+export default function StageDetail({ projectId, role, me, stageId, edit, onChanged }: {
+  projectId: number; role: Role; me: number; stageId: number; edit: boolean; onChanged: () => void
 }) {
+  const [editing, setEditing] = useState(false)
   const { data, error, reload } = useLoad(
     () => Promise.all([api.stages(projectId), api.milestones(projectId, { size: 200 }).then((p) => p.items)]), `stage-${projectId}-${stageId}`)
   const action = useAction()
@@ -36,8 +41,10 @@ export default function StageDetail({ projectId, role, me, stageId, onChanged }:
       tabs={<ProjectTabs projectId={projectId} role={role} current="stages" />}>
       <section className="panel stack" aria-label="Status">
         <p style={{ fontSize: 20, fontWeight: 600 }}>
-          {s.status === 'DONE' ? `Done on ${day(s.completedOn)}` : s.status === 'IN_PROGRESS' ? `In progress since ${day(s.startedOn)}` : 'Not started'}
+          {s.status === 'DONE' ? `Done on ${day(s.completedOn)}` : s.status === 'IN_PROGRESS' ? `In progress since ${day(s.startedOn)}`
+            : s.status === 'SKIPPED' ? 'Not needed on this site' : 'Not started'}
         </p>
+        {s.status === 'SKIPPED' && <p className="small muted">Removed from the plan. It doesn’t count towards progress.</p>}
         {s.status === 'IN_PROGRESS' && (
           <ul className="list" style={{ marginTop: 8 }}>
             {s.signoffRole && (
@@ -66,8 +73,21 @@ export default function StageDetail({ projectId, role, me, stageId, onChanged }:
             <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.setStageStatus(projectId, s.id, 'IN_PROGRESS'))}>Reopen</button>
           )}
         </div>
+        {edit && (
+          <div className="btns">
+            {s.status !== 'SKIPPED' && <button className="btn secondary" type="button" onClick={() => setEditing(true)}>Edit stage</button>}
+            {s.status === 'NOT_STARTED' && s.stageCode !== 'HANDOVER' && (
+              <button className="btn quiet" type="button" disabled={action.busy} onClick={() => act(() => api.removeStage(projectId, s.id))}>Remove from plan</button>
+            )}
+            {s.status === 'SKIPPED' && (
+              <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.restoreStage(projectId, s.id))}>Bring back</button>
+            )}
+          </div>
+        )}
         <ErrorText error={action.error} />
       </section>
+      <StageSheet projectId={projectId} open={editing} stage={s} plan={inPlan(stages)} onClose={() => setEditing(false)}
+        onSaved={() => { setEditing(false); reload() }} />
 
       <section aria-labelledby="photos">
         <h2 id="photos">Photos</h2>

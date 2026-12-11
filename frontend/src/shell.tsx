@@ -1,10 +1,11 @@
 /**
- * The app's frame, as in the design prototype: the logo, line icons, the styled dropdown, the bottom sheet,
+ * The app's frame, as in the design prototype: the logo, line icons, the themed dropdown, the bottom sheet.
  * The signed-in person and their sites reach every screen through ShellContext (hooks.ts).
  * Laptop: a navy sidebar with the site dropdown and the site's pages. Phone: a top bar with the logo and the
  * site dropdown, and five bottom tabs (see ProjectTabs in ui.tsx).
  */
-import { useEffect, useRef, type ReactNode, type SelectHTMLAttributes } from 'react'
+import { Children, Fragment, isValidElement, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type { ProjectSummary } from './api'
 import { go } from './hooks'
 
@@ -33,6 +34,8 @@ const paths: Record<string, ReactNode> = {
   minus: <path d="M5 12h14" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   chevron: <path d="m6 9 6 6 6-6" />,
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  up: <path d="m6 15 6-6 6 6" />,
 }
 export type IconName = keyof typeof paths
 
@@ -44,12 +47,77 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   )
 }
 
-/** The native select, drawn 48 px tall with one chevron. */
-export function Select({ children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+type OptionProps = { value?: string | number; disabled?: boolean; children?: ReactNode }
+
+/** The <option> elements under a Select, through fragments and arrays, as value / text pairs. */
+function optionsOf(children: ReactNode): { value: string; text: string; disabled: boolean }[] {
+  const out: { value: string; text: string; disabled: boolean }[] = []
+  Children.forEach(children, (child) => {
+    if (!isValidElement<OptionProps>(child)) return
+    if (child.type === Fragment) { out.push(...optionsOf(child.props.children)); return }
+    if (child.type !== 'option') return
+    const text = Children.toArray(child.props.children).join('')
+    out.push({ value: String(child.props.value ?? text), text, disabled: !!child.props.disabled })
+  })
+  return out
+}
+
+/**
+ * The app's dropdown: a 48 px field with one chevron that opens the choices in the app's own bottom sheet
+ * (a centred dialog on a laptop), instead of the phone's native picker, which ignores the theme. Takes the
+ * same <option> children as a select. A hidden native select keeps form checks (required) and the value.
+ * The button comes first so a <label> around it opens the sheet; the sheet is portalled out of that label.
+ * The sheet's title is `label`, else aria-label, else the text of the <label> around it.
+ */
+export function Select({ value, onChange, children, label, required, disabled, id, className, 'aria-label': ariaLabel }: {
+  value: string | number; onChange: (value: string) => void; children: ReactNode; label?: string
+  required?: boolean; disabled?: boolean; id?: string; className?: string; 'aria-label'?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [title, setTitle] = useState('')
+  const button = useRef<HTMLButtonElement>(null)
+  const options = optionsOf(children)
+  const current = options.find((o) => o.value === String(value))
+  const listId = useId()
+
+  const show = () => {
+    const around = button.current?.closest('label')
+    const text = around ? [...around.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join(' ').trim() : ''
+    setTitle(label ?? ariaLabel ?? (text || 'Choose'))
+    setOpen(true)
+  }
+  const choose = (v: string) => {
+    setOpen(false)
+    if (v !== String(value)) onChange(v)
+    button.current?.focus()
+  }
+
   return (
-    <span className="select">
-      <select {...props}>{children}</select>
+    <span className={`select${className ? ` ${className}` : ''}`}>
+      <button ref={button} id={id} type="button" className="select-btn" disabled={disabled}
+        aria-label={ariaLabel && `${ariaLabel}: ${current?.text || 'none chosen'}`}
+        aria-haspopup="listbox" aria-expanded={open} onClick={show}>
+        <span className={current?.value ? undefined : 'muted'}>{current?.text || 'Choose'}</span>
+      </button>
+      <select tabIndex={-1} aria-hidden="true" className="select-native" required={required} disabled={disabled}
+        value={String(value)} onChange={(e) => onChange(e.target.value)}
+        onFocus={() => button.current?.focus()}>
+        {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.text}</option>)}
+      </select>
       <Icon name="chevron" size={18} />
+      {createPortal(<Sheet open={open} title={title} onClose={() => setOpen(false)}>
+        <ul className="choices" role="listbox" id={listId} aria-label={title}>
+          {options.map((o) => (
+            <li key={o.value} role="presentation">
+              <button type="button" role="option" aria-selected={o.value === String(value)} disabled={o.disabled}
+                autoFocus={o.value === String(value)} onClick={() => choose(o.value)}>
+                <span>{o.text}</span>
+                {o.value === String(value) && <Icon name="check" size={18} />}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Sheet>, document.body)}
     </span>
   )
 }
@@ -57,7 +125,7 @@ export function Select({ children, ...props }: SelectHTMLAttributes<HTMLSelectEl
 /** Which site you are on; choosing another opens its overview. */
 export function SiteSelect({ sites, current, label }: { sites: ProjectSummary[]; current?: number; label?: string }) {
   return (
-    <Select aria-label={label ?? 'Site'} value={current ?? ''} onChange={(e) => go(e.target.value ? `/p/${e.target.value}` : '/')}>
+    <Select aria-label={label ?? 'Site'} value={current ?? ''} onChange={(v) => go(v ? `/p/${v}` : '/')}>
       {current === undefined && <option value="">Choose a site</option>}
       {sites.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
     </Select>
@@ -69,6 +137,7 @@ export function Sheet({ open, title, tag, onClose, children }: {
   open: boolean; title: string; tag?: string; onClose: () => void; children: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
   useEffect(() => {
     const d = ref.current
     if (!d) return
@@ -76,12 +145,14 @@ export function Sheet({ open, title, tag, onClose, children }: {
     if (!open && d.open) d.close()
   }, [open])
   return (
-    <dialog ref={ref} className="sheet" aria-labelledby="sheet-title" onClose={onClose}
+    // React passes a nested sheet's close event up through its parents (e.g. a Select's choices inside a
+    // form sheet), so only this dialog's own close counts.
+    <dialog ref={ref} className="sheet" aria-labelledby={titleId} onClose={(e) => { if (e.target === ref.current) onClose() }}
       onClick={(e) => { if (e.target === ref.current) onClose() }}>
       {open && (
         <>
           <div className="sheet-head">
-            <div>{tag && <span className="small muted">{tag}</span>}<h2 id="sheet-title">{title}</h2></div>
+            <div>{tag && <span className="small muted">{tag}</span>}<h2 id={titleId}>{title}</h2></div>
             <button type="button" className="close" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
           </div>
           {children}

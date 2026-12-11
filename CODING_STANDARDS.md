@@ -23,6 +23,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **Common tracking fields.** Every entity extends `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`). Never redeclare these. **(owner rule)**
   - The only exception is a pure value list owned by a parent, e.g. `project_supplier_item`, `project_attribute`. The parent's tracking fields cover it.
 - **Soft delete for relationships.** Membership-type rows (`project_member`, `project_supplier`) set `removed_at` and are never deleted, so history stays valid. Re-adding reactivates the row.
+- **People remove plan items by status, not delete.** A stage taken out of a site's plan becomes `SKIPPED` and can be restored; only the automatic floor / type sync deletes untouched standard stages.
 - **Constraints in the DB:** unique keys, foreign keys and NOT NULL go in the migration, not just in code.
 - **Phones** are always stored normalized (`+91XXXXXXXXXX`) via `PhoneNumbers.normalize`.
 
@@ -122,6 +123,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **Shared rules in `rules.ts`, formats in `format.ts`.** No copied logic between screens (same "no duplication" rule as the backend).
 - **One app for phone and desktop.** Same screens; CSS widens the layout at 900 px (bottom tabs on a phone, navy sidebar on a laptop). Keyboard focus visible, text contrast WCAG AA.
 - **One look.** Colours come from the CSS variables in `index.css` (navy, amber, slate, status tints); amber is a fill, never text. Use the shared pieces (`card`, `pill`, `bar`, `Select`, `Sheet`, `Icon`) instead of one-off styles.
+- **No raw `<select>`.** Every dropdown is `Select` (`shell.tsx`): its choices open in the app's sheet, because a phone's native picker ignores the theme (it shows black in dark mode). **(owner rule)**
 - **List filters live in the URL.** Use the shared `FilterBar` (search, chips, dropdowns, date presets, sort) and `usePaged`; screens don't keep their own filter state.
 - **Lint and build clean.** `npm run lint` with no warnings and `npm run build` pass before pushing.
 

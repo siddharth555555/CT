@@ -18,6 +18,7 @@ import com.ct.project.ProjectRepository;
 import com.ct.security.CurrentUser;
 import com.ct.stage.ProjectStage;
 import com.ct.stage.ProjectStageRepository;
+import com.ct.stage.StageStatus;
 import com.ct.terms.TermsRound;
 import com.ct.terms.TermsRoundRepository;
 import com.ct.terms.TermsSides;
@@ -209,7 +210,14 @@ public class MilestoneService {
     }
 
     private ProjectStage stage(Long projectId, Long stageId) {
-        return stageId == null ? null : stages.getOrThrow(stageId, projectId);
+        if (stageId == null) {
+            return null;
+        }
+        ProjectStage stage = stages.getOrThrow(stageId, projectId);
+        if (stage.getStatus() == StageStatus.SKIPPED) {
+            throw new ApiException(ErrorCode.INVALID_STAGE_STATE);
+        }
+        return stage;
     }
 
     /** Writes now so ids and timestamps are current in the response. */

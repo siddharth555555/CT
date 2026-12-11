@@ -28,7 +28,7 @@ public record SummaryResponse(LocalDate date, DailyLogResponse log, List<Deliver
     }
 
     /** @param status the stage's status now; {@code started} / {@code finished} say what happened that day */
-    public record StageChange(Long id, String stageCode, Integer floor, StageStatus status, boolean started,
-                              boolean finished) {
+    public record StageChange(Long id, String stageCode, String name, Integer floor, StageStatus status,
+                              boolean started, boolean finished) {
     }
 }

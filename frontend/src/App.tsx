@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react'
 import { api, session, SESSION_ENDED, type ProjectSummary, type User } from './api'
 import { ShellContext, useLoad, useRoute, type Route, type Shell } from './hooks'
 import { Loading } from './ui'
+import { managesSite } from './rules'
 import { Icon, Logo, SiteSelect, type IconName } from './shell'
 import Login from './screens/Login'
 import Sites from './screens/Sites'
@@ -81,7 +82,11 @@ function Screen({ route, user, projects, error, reloadProjects }: {
   if (section === 'log') return <DailyLog {...ctx} query={query} />
   // A completed (handed over) site takes no new orders or trucks.
   const completed = summary.status === 'COMPLETED'
-  if (section === 'stages') return child ? <StageDetail {...ctx} stageId={child} onChanged={reloadProjects} /> : <Stages {...ctx} query={query} />
+  // The owner or site lead fits the stage plan to the job until handover.
+  const editPlan = managesSite(summary.myRole, summary.siteLead) && !completed
+  if (section === 'stages') return child
+    ? <StageDetail {...ctx} stageId={child} edit={editPlan} onChanged={reloadProjects} />
+    : <Stages {...ctx} query={query} edit={editPlan} />
   if (section === 'orders') return child
     ? <OrderDetail {...ctx} orderId={child} completed={completed} />
     : <Orders {...ctx} query={query} completed={completed} />
