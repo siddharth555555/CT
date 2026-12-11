@@ -56,7 +56,7 @@ class DocumentVaultIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.latest").value(true))
                 .andExpect(jsonPath("$.fileName").value("sanction.pdf"))
                 .andExpect(jsonPath("$.contentType").value("application/pdf"))
-                .andExpect(jsonPath("$.uploadedByName").value("+919040000001"))
+                .andExpect(jsonPath("$.uploadedByName").value("User 0001"))
                 .andReturn().getResponse().getContentAsString(), "$.id");
         // Architect files a drawing; contractor files his own dealer bill, only for himself
         long floorPlan = idAt(upload(architect, projectId, file("ground.pdf", PDF),

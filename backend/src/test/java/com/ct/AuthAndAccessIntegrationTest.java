@@ -9,6 +9,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -22,9 +23,9 @@ class AuthAndAccessIntegrationTest extends ApiTestSupport {
     // ---------- login and tokens ----------
 
     @Test
-    void loginWithDummyOtpCreatesUserAndReturnsToken() throws Exception {
-        sendOtp("9800000001").andExpect(status().isOk());
-        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+    void signupWithDummyOtpCreatesUserAndReturnsToken() throws Exception {
+        sendOtp("9800000001", "SIGNUP").andExpect(status().isOk());
+        mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON)
                         .content(loginJson("9800000001", DUMMY_OTP, "Asha")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isNotEmpty())
@@ -33,10 +34,105 @@ class AuthAndAccessIntegrationTest extends ApiTestSupport {
     }
 
     @Test
-    void wrongOtpIsRejected() throws Exception {
-        sendOtp("9800000002").andExpect(status().isOk());
+    void loginNeedsAnAccountAndSendsNoCodeWithout() throws Exception {
+        sendOtp("9800000020", "LOGIN")
+                .andExpect(status().isNotFound())
+                .andExpect(code("ACCOUNT_NOT_FOUND"));
+        Long codes = jdbc.queryForObject("SELECT COUNT(*) FROM otp_challenge WHERE phone = '+919800000020'", Long.class);
+        org.assertj.core.api.Assertions.assertThat(codes).isZero();
+
         mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .content(loginJson("9800000002", "000000", null)))
+                        .content(loginJson("9800000020", DUMMY_OTP, null)))
+                .andExpect(status().isNotFound())
+                .andExpect(code("ACCOUNT_NOT_FOUND"));
+    }
+
+    @Test
+    void signupIsRefusedOnceTheNumberHasJoined() throws Exception {
+        login("9800000021");
+        sendOtp("9800000021", "SIGNUP")
+                .andExpect(status().isConflict())
+                .andExpect(code("ACCOUNT_EXISTS"));
+        mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("9800000021", DUMMY_OTP, "Someone")))
+                .andExpect(status().isConflict())
+                .andExpect(code("ACCOUNT_EXISTS"));
+
+        sendOtp("9800000021", "LOGIN").andExpect(status().isOk());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("9800000021", DUMMY_OTP, null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.name").value("User 0021"));
+    }
+
+    @Test
+    void invitedPersonCanSignUpWithTheirOwnName() throws Exception {
+        String owner = login("9800000022");
+        long projectId = createProject(owner, "Invite signup house");
+        mvc.perform(post("/projects/{id}/members", projectId)
+                        .header("Authorization", bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"9800000023\",\"role\":\"CONTRACTOR\",\"name\":\"Raju\"}"))
+                .andExpect(status().isCreated());
+
+        sendOtp("9800000023", "SIGNUP").andExpect(status().isOk());
+        mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("9800000023", DUMMY_OTP, "Rajesh Kumar")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.name").value("Rajesh Kumar"));
+        mvc.perform(get("/projects/{id}/members", projectId).header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$[?(@.phone == '+919800000023')].joined").value(true));
+    }
+
+    @Test
+    void invitedPersonCanLogInAndSetTheirName() throws Exception {
+        String owner = login("9800000024");
+        long projectId = createProject(owner, "Invite login house");
+        mvc.perform(post("/projects/{id}/members", projectId)
+                        .header("Authorization", bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"9800000025\",\"role\":\"CONTRACTOR\"}"))
+                .andExpect(status().isCreated());
+
+        sendOtp("9800000025", "LOGIN").andExpect(status().isOk());
+        String body = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("9800000025", DUMMY_OTP, null)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.name").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        String token = com.jayway.jsonpath.JsonPath.read(body, "$.token");
+
+        mvc.perform(put("/me").header("Authorization", bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"  Suresh  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Suresh"));
+        mvc.perform(put("/me").header("Authorization", bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(code("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void signupNeedsAName() throws Exception {
+        mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("9800000026", DUMMY_OTP, null)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0]").value("name must not be blank"));
+    }
+
+    @Test
+    void sendNeedsAPurpose() throws Exception {
+        mvc.perform(post("/auth/otp/send").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"phone\":\"9800000027\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0]").value("purpose must not be null"));
+    }
+
+    @Test
+    void wrongOtpIsRejected() throws Exception {
+        sendOtp("9800000002", "SIGNUP").andExpect(status().isOk());
+        mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("9800000002", "000000", "Bina")))
                 .andExpect(status().isUnauthorized())
                 .andExpect(code("INVALID_OTP"));
     }
@@ -216,13 +312,13 @@ class AuthAndAccessIntegrationTest extends ApiTestSupport {
     void configChangesApplyWithoutRestart() throws Exception {
         jdbc.update("UPDATE app_config SET config_value = '654321' WHERE config_key = 'auth.dummy-otp'");
         try {
-            sendOtp("9899999999").andExpect(status().isOk());
-            mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
-                            .content(loginJson("9899999999", DUMMY_OTP, null)))
+            sendOtp("9899999999", "SIGNUP").andExpect(status().isOk());
+            mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON)
+                            .content(loginJson("9899999999", DUMMY_OTP, "Chetan")))
                     .andExpect(status().isUnauthorized())
                     .andExpect(code("INVALID_OTP"));
-            mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
-                            .content(loginJson("9899999999", "654321", null)))
+            mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON)
+                            .content(loginJson("9899999999", "654321", "Chetan")))
                     .andExpect(status().isOk());
         } finally {
             jdbc.update("UPDATE app_config SET config_value = '123456' WHERE config_key = 'auth.dummy-otp'");
