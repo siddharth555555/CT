@@ -1,14 +1,16 @@
 /**
- * Project overview. On a phone: the building section, "Needs you" (with mismatch alerts), the day on
- * site, money, people.
- * On a desktop the same page widens into the dashboard and adds stock, payment terms and recent payments.
+ * Project overview: two big buttons for the daily jobs (log today, truck arrived), then the building drawn as
+ * a section next to "Needs you" (with mismatch alerts), the day on site, money with a paid bar, and people.
+ * On a laptop the cards sit side by side and the two buttons move next to the title.
  */
 import { useState, type FormEvent } from 'react'
 import { api, type Page as ApiPage, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
-import { addDays, day, deliveryName, itemName, memberRoles, modeName, milestoneStatusName, qty, roleName, rupees, stageName, todayIso, unitName } from '../format'
-import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs, StockTable } from '../ui'
-import { canLogWork, inviteLink, managesSite, needsFor, readyOn } from '../rules'
+import { addDays, day, deliveryName, itemName, memberRoles, qty, roleName, rupees, stageName, todayIso, unitName } from '../format'
+import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs } from '../ui'
+import { canLogWork, canRecordDelivery, inviteLink, managesSite, needsFor, readyOn } from '../rules'
+import { Icon } from '../shell'
+import { TruckButton } from '../truck'
 
 interface Ctx { projectId: number; role: Role; me: number }
 
@@ -22,17 +24,16 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
     api.project(projectId), api.stages(projectId),
     api.milestones(projectId, { size: 200, sort: 'oldest' }).then((p) => p.items),
     emptyPage(api.orders(projectId, { size: 200 })).then((p) => p.items),
-    api.members(projectId), orEmpty(api.suppliers(projectId)), api.stock(projectId),
-    // A page of 6 for the table; `sum` is the total paid over all payments.
-    emptyPage(api.payments(projectId, { size: 6 })),
+    api.members(projectId), orEmpty(api.suppliers(projectId)),
+    // Only `sum` is used: the total paid over all payments.
+    emptyPage(api.payments(projectId, { size: 1 })),
     api.agreements(projectId, { waiting: true, size: 50 }).then((p) => p.items),
     api.alerts(projectId),
   ]), `overview-${projectId}`)
   const start = useAction()
 
   if (!data) return <Loading error={error} />
-  const [project, stages, milestones, orders, members, suppliers, stock, paymentPage, agreements, alerts] = data
-  const payments = paymentPage.items
+  const [project, stages, milestones, orders, members, suppliers, paymentPage, agreements, alerts] = data
   const needs = needsFor({ projectId, me, role, stages, milestones, orders, agreements, alerts })
   const manages = managesSite(role, project.siteLead)
 
@@ -47,12 +48,29 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
   const goingReady = going && readyOn(going)
   const planning = stages.filter((s) => s.phase === 'PLANNING')
 
+  const done = stages.filter((s) => s.status === 'DONE').length
+  const contract = project.contractValue ?? 0
+  const paidPct = contract > 0 ? Math.min(100, Math.round((paid / contract) * 100)) : 0
+  const askedPct = contract > 0 ? Math.min(100 - paidPct, Math.round((asked / contract) * 100)) : 0
+  const open = project.status !== 'COMPLETED'
+  const logButton = project.status === 'ACTIVE' && canLogWork(role)
+    ? <a className="btn" href={`#/p/${projectId}/log`}><Icon name="plus" />Log today’s material</a> : undefined
+  const truckButton = open && canRecordDelivery(role) ? <TruckButton projectId={projectId} suppliers={suppliers} secondary /> : undefined
+  const actions = logButton || truckButton ? <>{truckButton}{logButton}</> : undefined
+  const contractName = project.contractType === 'LABOUR_ONLY' ? 'Labour only' : project.contractType === 'LABOUR_MATERIAL' ? 'Labour + material' : project.contractType === 'TURNKEY' ? 'Turnkey' : null
+
   return (
     <Page
       back={{ href: '#/', label: 'Your sites' }}
       title={project.name}
-      sub={`${project.projectType === 'NEW_BUILD' ? `New build, ${project.floors === 1 ? 'ground floor only' : `ground + ${(project.floors ?? 1) - 1} ${project.floors === 2 ? 'floor' : 'floors'}`}` : 'Renovation'}. ${project.startDate ? `Site work started ${day(project.startDate)}.` : 'Site work not started.'}${project.status === 'COMPLETED' ? ' Completed: handed over.' : ''}`}
+      sub={[
+        project.projectType === 'NEW_BUILD' ? `${project.floors === 1 ? 'Ground floor only' : `G+${(project.floors ?? 1) - 1}`} new build` : 'Renovation',
+        contractName,
+        project.startDate ? `Site work started ${day(project.startDate)}` : 'Site work not started',
+        project.status === 'COMPLETED' ? 'Handed over' : null,
+      ].filter(Boolean).join(' · ')}
       tabs={<ProjectTabs projectId={projectId} role={role} current="overview" />}
+      actions={actions}
     >
       {project.status === 'PLANNING' && manages && (
         <div className="panel callout stack">
@@ -63,95 +81,70 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
         </div>
       )}
 
-      {project.status === 'ACTIVE' && canLogWork(role) && (
-        <a className="btn log-link" href={`#/p/${projectId}/log`}>Log material used today</a>
-      )}
+      {actions && <div className={`phone-only big-actions${logButton && truckButton ? '' : ' one'}`}>{logButton}{truckButton}</div>}
 
       <div className="wide-row">
-        <section className="panel grow" aria-label="Building progress by floor">
-          <BuildingSection projectId={projectId} stages={stages} />
+        <section className="card" aria-labelledby="progress">
+          <div className="head"><h2 id="progress">Building progress</h2><span className="aside num">{done} of {stages.length} stages done</span></div>
           {going && (
-            <p style={{ marginTop: 12, fontSize: 16 }}>
-              Now: <a href={`#/p/${projectId}/stages/${going.id}`}>{stageName(going)}</a>
-              {goingReady ? <>. Can be marked done from <strong>{day(goingReady)}</strong>.</> : '.'}
-            </p>
+            <a className="now" href={`#/p/${projectId}/stages/${going.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
+              <span><strong>Now: {stageName(going)}</strong>
+                <span>{goingReady ? <>Can be marked done from {day(goingReady)}.</> : 'In progress.'}</span></span>
+            </a>
           )}
-          <p className="small muted num" style={{ marginTop: 6 }}>
-            Planning {planning.filter((s) => s.status === 'DONE').length} of {planning.length} done.
-          </p>
-          <a href={`#/p/${projectId}/stages`} style={{ display: 'inline-block', marginTop: 10, fontWeight: 600 }}>See all {stages.length} stages</a>
+          <BuildingSection projectId={projectId} stages={stages} />
+          <p className="small muted num">Planning {planning.filter((s) => s.status === 'DONE').length} of {planning.length} done. <a href={`#/p/${projectId}/stages`}>See all {stages.length} stages</a></p>
         </section>
 
-        <section aria-labelledby="needs">
-          <h2 id="needs">Needs you</h2>
+        <section className="card" aria-labelledby="needs">
+          <div className="head"><h2 id="needs">Needs you</h2>{needs.length > 0 && <span className="pill wait">{needs.length}</span>}</div>
           <NeedsList needs={needs} />
         </section>
       </div>
 
-      {project.status !== 'PLANNING' && <DaySummary projectId={projectId} />}
+      <div className="two">
+        {project.status !== 'PLANNING' && <DaySummary projectId={projectId} />}
 
-      <section aria-labelledby="money">
-        <h2 id="money">Money</h2>
-        <dl className="figures num">
-          <div><dt>Contract value</dt><dd>{rupees(project.contractValue) || 'Not set'}</dd></div>
-          <div><dt>Paid so far</dt><dd>{rupees(paid)}</dd></div>
-          <div><dt>Owed for deliveries</dt><dd>{rupees(owedToSuppliers)}</dd></div>
-          <div><dt>Payment asked</dt><dd>{rupees(asked)}</dd></div>
-        </dl>
-      </section>
-
-      <div className="wide-row desk-only">
-        <section aria-labelledby="stock">
-          <h2 id="stock">Stock on site</h2>
-          <StockTable stock={stock} />
-        </section>
-        <section aria-labelledby="terms">
-          <h2 id="terms">Payment terms</h2>
-          {milestones.length === 0 ? <p className="muted">No terms agreed yet.</p> : (
-            <div className="table-box">
-              <table className="t num">
-                <thead><tr><th scope="col">For</th><th scope="col">Payee</th><th scope="col" className="r">Amount</th><th scope="col">Status</th></tr></thead>
-                <tbody>
-                  {milestones.map((m) => (
-                    <tr key={m.id}><td>{m.title}</td><td>{m.payeeName}</td><td className="r">{rupees(m.amount)}</td>
-                      <td className={m.status === 'PROPOSED' || m.status === 'REQUESTED' ? 'waiting' : m.status === 'APPROVED' ? 'good' : ''}>{milestoneStatusName[m.status]}</td></tr>
-                  ))}
-                </tbody>
-              </table>
+        <section className="card" aria-labelledby="money">
+          <div className="head"><h2 id="money">Money</h2><a href={`#/p/${projectId}/money`}>Open money</a></div>
+          {contract > 0 && (
+            <div className="stack">
+              <div className="row small num"><span>Paid {paidPct}% of {rupees(contract)}</span><span className="muted">{rupees(Math.max(contract - paid, 0))} left</span></div>
+              <span className="bar" aria-hidden="true"><span className="good" style={{ width: `${paidPct}%` }} /><span className="asked" style={{ width: `${askedPct}%` }} /></span>
             </div>
           )}
+          <dl className="figures num">
+            <div><dt>Contract value</dt><dd>{rupees(project.contractValue) || 'Not set'}</dd></div>
+            <div><dt>Paid so far</dt><dd className="good">{rupees(paid)}</dd></div>
+            <div><dt>Payment asked</dt><dd className={asked > 0 ? 'waiting' : ''}>{rupees(asked)}</dd></div>
+            <div><dt>Owed for deliveries</dt><dd>{rupees(owedToSuppliers)}</dd></div>
+          </dl>
         </section>
       </div>
 
-      {payments.length > 0 && (
-        <section aria-labelledby="paid" className="desk-only">
-          <h2 id="paid">Recent payments</h2>
-          <div className="table-box">
-            <table className="t num">
-              <thead><tr><th scope="col">Date</th><th scope="col">For</th><th scope="col">Mode</th><th scope="col" className="r">Amount</th></tr></thead>
-              <tbody>
-                {payments.map((p) => (
-                  <tr key={p.id}><td>{day(p.paidOn)}</td>
-                    <td>{p.orderId ? `Order ${p.orderId}` : milestones.find((m) => m.id === p.milestoneId)?.title ?? 'Payment terms'}</td>
-                    <td>{modeName(p.mode)}</td><td className="r">{rupees(p.amount)}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      <section aria-labelledby="team">
-        <h2 id="team">People on this site</h2>
+      <section className="card" aria-labelledby="team">
+        <div className="head">
+          <h2 id="team">People on this site</h2>
+          <span className="row" style={{ gap: 16 }}>
+            <a href={`#/p/${projectId}/docs`}>Documents</a>
+            {role === 'OWNER' && <a href={`#/p/${projectId}/history`}>See site history</a>}
+          </span>
+        </div>
         <ul className="people">
           {members.map((m) => (
-            <li key={m.memberId}><strong style={{ fontWeight: 600 }}>{m.name ?? m.phone}</strong><br /><span className="muted">{roleName[m.role]}</span>
-              {!m.joined && <Invite canSend={manages} phone={m.phone} name={m.name} project={project.name} as={roleName[m.role].toLowerCase()} />}
+            <li key={m.memberId}>
+              <Avatar name={m.name ?? m.phone} tone={m.role} />
+              <span><strong style={{ fontWeight: 600 }}>{m.name ?? m.phone}</strong><span className="muted">{roleName[m.role]}</span>
+                {!m.joined && <Invite canSend={manages} phone={m.phone} name={m.name} project={project.name} as={roleName[m.role].toLowerCase()} />}
+              </span>
             </li>
           ))}
           {suppliers.map((s) => (
-            <li key={`s-${s.supplierId}`}><strong style={{ fontWeight: 600 }}>{s.name ?? s.phone}</strong><br /><span className="muted">Supplier: {s.items.map(itemName).join(', ').toLowerCase()}</span>
-              {!s.joined && <Invite canSend={manages} phone={s.phone} name={s.name} project={project.name} as="a supplier" />}
+            <li key={`s-${s.supplierId}`}>
+              <Avatar name={s.name ?? s.phone} tone="SUPPLIER" />
+              <span><strong style={{ fontWeight: 600 }}>{s.name ?? s.phone}</strong><span className="muted">Supplier: {s.items.map(itemName).join(', ').toLowerCase()}</span>
+                {!s.joined && <Invite canSend={manages} phone={s.phone} name={s.name} project={project.name} as="a supplier" />}
+              </span>
             </li>
           ))}
         </ul>
@@ -159,6 +152,16 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
       </section>
     </Page>
   )
+}
+
+const avatarColour: Partial<Record<Role, string>> = {
+  OWNER: '#4A5568', CONTRACTOR: '#14213D', ARCHITECT: '#334E7E', ENGINEER: '#15803D', SUPPLIER: '#92400E',
+}
+
+/** Initials in a circle, coloured by role. */
+function Avatar({ name, tone }: { name: string; tone: Role }) {
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
+  return <span className="avatar" aria-hidden="true" style={{ background: avatarColour[tone] ?? '#3B4659' }}>{initials}</span>
 }
 
 /**
@@ -236,12 +239,12 @@ function DaySummary({ projectId }: { projectId: number }) {
   const yesterday = addDays(today, -1)
 
   return (
-    <section aria-labelledby="day">
-      <div className="row">
+    <section className="card" aria-labelledby="day">
+      <div className="head">
         <h2 id="day">{date === today ? 'Today on site' : `On site, ${day(date)}`}</h2>
         <input type="date" className="day-pick" aria-label="Day" max={today} value={date} onChange={(e) => setDate(e.target.value || today)} />
       </div>
-      <div className="chips-row" role="group" aria-label="Day" style={{ marginBottom: 10 }}>
+      <div className="chips-row" role="group" aria-label="Day">
         <button type="button" className="chip" aria-pressed={date === today} onClick={() => setDate(today)}>Today</button>
         <button type="button" className="chip" aria-pressed={date === yesterday} onClick={() => setDate(yesterday)}>Yesterday</button>
       </div>

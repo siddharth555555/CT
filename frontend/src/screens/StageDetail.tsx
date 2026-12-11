@@ -41,11 +41,11 @@ export default function StageDetail({ projectId, role, me, stageId, onChanged }:
         {s.status === 'IN_PROGRESS' && (
           <ul className="list" style={{ marginTop: 8 }}>
             {s.signoffRole && (
-              <li className="item"><span aria-hidden="true" className={s.signedOffAt ? 'dot' : 'dot wait'} style={s.signedOffAt ? { background: 'var(--cured)' } : undefined} />
+              <li className="item"><span aria-hidden="true" className={s.signedOffAt ? 'dot' : 'dot wait'} style={s.signedOffAt ? { background: 'var(--green)' } : undefined} />
                 <span>{s.signedOffAt ? `Checked by the ${roleName[s.signoffRole].toLowerCase()} on ${day(s.signedOffAt)}` : `Waiting for the ${roleName[s.signoffRole].toLowerCase()} to check the work`}</span></li>
             )}
             {ready && (
-              <li className="item"><span aria-hidden="true" className={waitOver ? 'dot' : 'dot wait'} style={waitOver ? { background: 'var(--cured)' } : undefined} />
+              <li className="item"><span aria-hidden="true" className={waitOver ? 'dot' : 'dot wait'} style={waitOver ? { background: 'var(--green)' } : undefined} />
                 <span className="num">{waitOver ? `Wait of ${s.waitDays} days is over` : `Needs ${s.waitDays} days before it’s done (curing). Ready on ${day(ready)}.`}</span></li>
             )}
           </ul>

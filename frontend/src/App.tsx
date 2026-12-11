@@ -1,5 +1,5 @@
 /**
- * App shell: login gate, the sites sidebar (desktop) and hash routes.
+ * App shell: login gate, the navy sidebar (laptop; the phone's top bar and tabs are in Page) and hash routes.
  *   #/                         your sites
  *   #/supplier                 supplier's own orders across sites
  *   #/p/:id                    project overview          #/p/:id/stages[/:stageId]
@@ -12,8 +12,9 @@
  */
 import { useEffect, useState } from 'react'
 import { api, session, SESSION_ENDED, type ProjectSummary, type User } from './api'
-import { useLoad, useRoute, type Route } from './hooks'
+import { ShellContext, useLoad, useRoute, type Route, type Shell } from './hooks'
 import { Loading } from './ui'
+import { Icon, Logo, SiteSelect, type IconName } from './shell'
 import Login from './screens/Login'
 import Sites from './screens/Sites'
 import DailyLog from './screens/DailyLog'
@@ -48,12 +49,18 @@ function SignedIn({ user, onLogout }: { user: User; onLogout: () => void }) {
   const list = projects.data ?? []
   const projectId = route.parts[0] === 'p' ? Number(route.parts[1]) : undefined
   const isSupplier = list.some((p) => p.myRole === 'SUPPLIER')
+  const sites = list.filter((p) => p.myRole !== 'SUPPLIER')
+  const shell: Shell = { user, sites, projectId, role: list.find((p) => p.id === projectId)?.myRole, isSupplier, onLogout }
 
   return (
-    <div className="app">
-      <Sidebar projects={list} current={projectId} supplierView={route.parts[0] === 'supplier'} isSupplier={isSupplier} user={user} onLogout={onLogout} />
-      <Screen route={route} user={user} projects={projects.data} error={projects.error} reloadProjects={projects.reload} />
-    </div>
+    <ShellContext.Provider value={shell}>
+      <div className="app">
+        <Sidebar shell={shell} route={route} />
+        <div className="col">
+          <Screen route={route} user={user} projects={projects.data} error={projects.error} reloadProjects={projects.reload} />
+        </div>
+      </div>
+    </ShellContext.Provider>
   )
 }
 
@@ -86,29 +93,38 @@ function Screen({ route, user, projects, error, reloadProjects }: {
   return <Overview {...ctx} onChanged={reloadProjects} />
 }
 
-function Sidebar({ projects, current, supplierView, isSupplier, user, onLogout }: {
-  projects: ProjectSummary[]; current?: number; supplierView: boolean; isSupplier: boolean; user: User; onLogout: () => void
-}) {
-  const sites = projects.filter((p) => p.myRole !== 'SUPPLIER')
+/** Laptop only: the logo, the site dropdown, the open site's pages, then who is signed in. */
+function Sidebar({ shell, route }: { shell: Shell; route: Route }) {
+  const { sites, projectId, role, isSupplier, user, onLogout } = shell
+  const section = route.parts[0] === 'p' ? (route.parts[2] ?? 'overview') : route.parts[0] === 'supplier' ? 'supplier' : 'sites'
+  const link = (key: string, href: string, icon: IconName, label: string) => (
+    <a href={href} aria-current={section === key ? 'page' : undefined}><Icon name={icon} />{label}</a>
+  )
+  const base = `#/p/${projectId}`
   return (
-    <nav className="sidebar" aria-label="Sites">
-      <a className="brand" href="#/" style={{ padding: 0 }}>CT</a>
-      <ul>
-        {sites.map((p) => (
-          <li key={p.id}>
-            <a href={`#/p/${p.id}`} aria-current={p.id === current ? 'page' : undefined}>
-              {p.name}<span className="sub">{p.status === 'PLANNING' ? 'Planning' : p.status === 'ACTIVE' ? 'Work going on' : p.status === 'ON_HOLD' ? 'On hold' : 'Completed'}</span>
-            </a>
-          </li>
-        ))}
-        {isSupplier && (
-          <li><a href="#/supplier" aria-current={supplierView ? 'page' : undefined}>Orders to supply<span className="sub">Your supplier view</span></a></li>
+    <aside className="sidebar" aria-label="CT">
+      <a className="brand" href="#/"><Logo /><span><strong>Construction Tracker</strong><span>One record for the whole build</span></span></a>
+      {sites.length > 0 && <label>Site<SiteSelect sites={sites} current={projectId} /></label>}
+      <nav aria-label="Pages">
+        {link('sites', '#/', 'sites', 'All sites')}
+        {isSupplier && link('supplier', '#/supplier', 'supply', 'Orders to supply')}
+        {projectId !== undefined && role && (
+          <>
+            <hr />
+            {link('overview', base, 'overview', 'Overview')}
+            {link('log', `${base}/log`, 'log', 'Daily log')}
+            {link('stages', `${base}/stages`, 'stages', 'Stages')}
+            {link('orders', `${base}/orders`, 'orders', 'Orders and stock')}
+            {link('money', `${base}/money`, 'money', 'Money')}
+            {link('docs', `${base}/docs`, 'docs', 'Documents')}
+            {role === 'OWNER' && link('history', `${base}/history`, 'history', 'History')}
+          </>
         )}
-      </ul>
+      </nav>
       <div className="foot">
-        <span className="muted" style={{ color: '#A9AEAB' }}>{user.name ?? user.phone}</span>
+        <span>{user.name ?? user.phone}</span>
         <button type="button" onClick={onLogout}>Log out</button>
       </div>
-    </nav>
+    </aside>
   )
 }

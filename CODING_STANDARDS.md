@@ -120,7 +120,8 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **One API module.** Every call goes through `api.ts`; types mirror the backend records. Errors arrive as `ApiError` with the backend `code`.
 - **The backend decides.** Buttons follow the backend rules to avoid dead ends, but the server still checks; show its error next to the button.
 - **Shared rules in `rules.ts`, formats in `format.ts`.** No copied logic between screens (same "no duplication" rule as the backend).
-- **One app for phone and desktop.** Same screens; CSS widens the layout at 1024 px. Keyboard focus visible, text contrast WCAG AA.
+- **One app for phone and desktop.** Same screens; CSS widens the layout at 900 px (bottom tabs on a phone, navy sidebar on a laptop). Keyboard focus visible, text contrast WCAG AA.
+- **One look.** Colours come from the CSS variables in `index.css` (navy, amber, slate, status tints); amber is a fill, never text. Use the shared pieces (`card`, `pill`, `bar`, `Select`, `Sheet`, `Icon`) instead of one-off styles.
 - **List filters live in the URL.** Use the shared `FilterBar` (search, chips, dropdowns, date presets, sort) and `usePaged`; screens don't keep their own filter state.
 - **Lint and build clean.** `npm run lint` with no warnings and `npm run build` pass before pushing.
 

@@ -304,27 +304,31 @@ starts Postgres, the backend and the frontend with memory capped, loads demo dat
 (`scripts/seed-demo.mjs`, skipped if already loaded) and prints the logins. Open http://localhost:5173, OTP `123456`.
 Owner `98765 43210`, contractor `98111 11111`, architect `98222 22222`, engineer `98333 33333`,
 supervisor `98444 44444`, supplier `98555 55555`. Stop with `./scripts/run-local.sh stop` (or `stop-local.command`).
-The layout is one app: phone screens below 1024 px, sidebar + dashboard above.
+The layout is one app, styled after the design prototype (navy `#14213D` and amber `#FCA311`, Anek Latin, the "Frame" logo).
+Below 900 px (phone): a top bar with the logo and a site dropdown, and five bottom tabs (Overview, Daily log, Stages,
+Material, Money; Docs and History are linked from the overview). From 900 px (laptop): a navy sidebar with the logo,
+the site dropdown and every page of the site, and cards side by side.
 
 | Route | Screen | Backend calls |
 | --- | --- | --- |
 | (no login) | Log in (number, then SMS code) or Sign up (name, number, code), with a switch between them; an unknown number on Log in offers "Sign up with this number" and a joined number on Sign up offers "Log in"; an invited person with no name is asked for one once | `POST /auth/otp/send`, `/auth/login`, `/auth/signup`, `PUT /me` |
-| `#/` | Your sites; record a new site | `GET/POST /projects` |
-| `#/p/:id` | Overview: building section by floor, "Needs you" with alerts, "Today on site" (any day), money, people with "Invited, not joined yet" and a WhatsApp invite button for the owner (desktop adds stock, payment terms, recent payments); contractors get a "Log material used today" button | project, stages, milestones, orders, members, suppliers, stock, payments, alerts, summary |
-| `#/p/:id/log?date=` | Daily log: one number box per item on site with what's left, "something else", note, site photos; past days | daily-logs, stock, suppliers, attachments |
-| `#/p/:id/stages[/:stageId]` | Stage plan; one stage with its gates (sign-off, wait days), start / sign off / mark done, photos for the check | `GET/PUT /stages`, `POST /sign-off`, attachments |
-| `#/p/:id/orders[/:orderId]` | Stock and orders; place an order; per line each truck with photos, where it was recorded, confirm (once it has a photo) / dispute / fix the count, and the owner's Reject on a confirmed truck; record a truck (adds the phone's location if allowed); bill details with amount and a "too high" warning, bill files; billed / paid / balance; record a payment | orders, stock, payments, attachments |
+| `#/` | Your sites as cards with a status; "New site" opens a sheet that asks contractor or owner first | `GET/POST /projects` |
+| `#/p/:id` | Overview: two big buttons ("Log today's material" for the contractor, "Truck arrived" for roles that record trucks, which opens a sheet), building progress drawn by floor with the stage in progress, "Needs you" with alerts, "Today on site" (any day), money with a paid bar and four figures, people with initials and "Invited, not joined yet" plus a WhatsApp invite button; links to Documents and History | project, stages, milestones, orders, members, suppliers, payments, alerts, summary |
+| `#/p/:id/log?date=` | Daily log: a − / number / + stepper per item on site with what's left, a warning when the number is more than the stock, "something else", note, site photos; past days beside it on a laptop | daily-logs, stock, suppliers, attachments |
+| `#/p/:id/stages[/:stageId]` | Stage plan: progress bar, the stage in progress, one card per phase with status pills; one stage with its gates (sign-off, wait days), start / sign off / mark done, photos for the check | `GET/PUT /stages`, `POST /sign-off`, attachments |
+| `#/p/:id/orders[/:orderId]` | Stock as bars with about how many days are left at the last week's use (from the daily log); "Truck arrived" sheet; orders with status pills; place an order; per line each truck with photos, where it was recorded, confirm (once it has a photo) / dispute / fix the count, and the owner's Reject on a confirmed truck; record a truck (adds the phone's location if allowed); bill details with amount and a "too high" warning, bill files; billed / paid / balance; record a payment | orders, stock, daily-logs, payments, attachments |
 | `#/p/:id/docs` | Document vault: search, category chips, older versions, dates; add a document (owner, contractor, architect, engineer) with "everyone" or "only me"; open, see versions, upload a new version, edit details, remove | documents, attachments |
 | `#/p/:id/history` | Owner only: every change with who and when; filter by kind of record, search, dates | history |
-| `#/p/:id/money?view=` | Agreements, payment terms and the ledger, each with search, filters, dates and "Show more" | agreements, milestones, payments |
+| `#/p/:id/money?view=` | Contract type in words, paid bar, four figures; then payment terms (a timeline: green paid, amber asked, navy approved, proof photo count), agreements and the ledger, each with search, filters, dates and "Show more" | project, agreements, milestones, payments |
 | `#/p/:id/agreements/:aid`, `#/p/:id/terms/:mid` | Current terms, whose turn, accept / suggest changes / decline / withdraw, every round with changed lines highlighted; payment terms add proof of work, ask, approve, pay | agreements or milestones, rounds |
 | `#/supplier` | Supplier's own orders across sites; accept or turn down; record deliveries | `GET /me/supplier`, orders |
 
 Code layout (`frontend/src`): `api.ts` (all endpoints and types, one error type carrying the backend `code`),
 `format.ts` (₹ and date formats, names for codes), `rules.ts` (stage readiness, whose turn on terms, round diffs,
-"Needs you" with alerts), `hooks.ts` (route + URL query, load, paged load, action), `filters.tsx` + `listing.ts` (the one filter
+"Needs you" with alerts), `hooks.ts` (route + URL query, load, paged load, action, the shell context: user, sites, open site), `filters.tsx` + `listing.ts` (the one filter
 bar: search, chips, dropdowns, date presets, sort; state kept in the URL), `terms.tsx` (round history, answer panel),
-`ui.tsx` (page frame, tabs, building section, stock table), `attachments.tsx` (photo strip, full view, camera and file
+`shell.tsx` (logo, line icons, styled dropdown, site dropdown, bottom sheet), `truck.tsx` ("Truck arrived" button and sheet),
+`ui.tsx` (page frame with the phone top bar, bottom tabs, building section, stock bars), `attachments.tsx` (photo strip, full view, camera and file
 upload), `files.ts` (photos shrink to 1600 px JPEG in the browser before upload; files fetched with the token), `screens/` (one file per screen).
 Long lists (orders, payments, terms, agreements, documents) are filtered on the server; the stage plan (about 25 rows) in the browser.
 Buttons follow the backend rules, but the backend still decides; its error message is shown next to the button.

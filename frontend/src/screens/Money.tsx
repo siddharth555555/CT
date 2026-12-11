@@ -1,9 +1,10 @@
 /**
- * Money, in three views: agreements (contracts negotiated in rounds), payment terms (milestones, also
- * negotiated, then asked for and approved) and the ledger. Each view is a server-filtered, paged list.
+ * Money: the contract type, a paid bar and four figures, then three views: payment terms (milestones,
+ * negotiated, then asked for and approved; drawn as a timeline), agreements (contracts negotiated in rounds)
+ * and the ledger. Each view is a server-filtered, paged list.
  */
 import { useState, type FormEvent } from 'react'
-import { api, type Agreement, type Member, type Milestone, type Role, type Stage } from '../api'
+import { api, type Agreement, type ContractType, type Member, type Milestone, type Role, type Stage } from '../api'
 import { go, useAction, useLoad, usePaged } from '../hooks'
 import { agreementStatusName, day, milestoneStatusName, modeName, paymentModes, rupees, stageName } from '../format'
 import { FilterBar, MoreButton } from '../filters'
@@ -16,13 +17,14 @@ type View = 'agreements' | 'terms' | 'ledger'
 
 export default function Money(ctx: Ctx) {
   const { projectId, query } = ctx
-  const view = (query.get('view') as View) || 'agreements'
+  const view = (query.get('view') as View) || 'terms'
   const people = useLoad(() => Promise.all([api.members(projectId), api.stages(projectId)]), `money-people-${projectId}`)
 
-  const segments: [View, string][] = [['agreements', 'Agreements'], ['terms', 'Payment terms'], ['ledger', 'Ledger']]
+  const segments: [View, string][] = [['terms', 'Payment terms'], ['agreements', 'Agreements'], ['ledger', 'Ledger']]
   return (
     <Page back={{ href: `#/p/${projectId}`, label: 'Overview' }} title="Money"
       tabs={<ProjectTabs projectId={projectId} role={ctx.role} current="money" />}>
+      <Totals projectId={projectId} />
       <nav className="segments" aria-label="Money views">
         {segments.map(([key, label]) => (
           <a key={key} href={`#/p/${projectId}/money?view=${key}`} aria-current={key === view ? 'page' : undefined}>{label}</a>
@@ -32,6 +34,50 @@ export default function Money(ctx: Ctx) {
         : view === 'terms' ? <TermsList {...ctx} members={people.data[0]} stages={people.data[1]} />
           : <Agreements {...ctx} members={people.data[0]} />}
     </Page>
+  )
+}
+
+const contractText: Record<ContractType, string> = {
+  LABOUR_ONLY: 'Labour only: the owner buys the material. Dealer bills show to both sides.',
+  LABOUR_MATERIAL: 'Labour + material: the contractor buys the material. The owner sees what arrived and was used, not the dealer rates.',
+  TURNKEY: 'Turnkey: one fixed price, all in. The contractor buys the material.',
+}
+
+/** The contract type, how much of the contract is paid (and asked), and four big figures. */
+function Totals({ projectId }: { projectId: number }) {
+  const { data } = useLoad(() => Promise.all([
+    api.project(projectId),
+    api.payments(projectId, { size: 1 }).then((p) => p.sum ?? 0).catch(() => 0),
+    api.milestones(projectId, { size: 200 }).then((p) => p.items).catch(() => [] as Milestone[]),
+  ]), `money-totals-${projectId}`)
+  if (!data) return null
+  const [project, paid, milestones] = data
+  const contract = project.contractValue ?? 0
+  const asked = milestones.filter((m) => m.status === 'REQUESTED').reduce((sum, m) => sum + m.amount, 0)
+  const approved = milestones.filter((m) => m.status === 'APPROVED').reduce((sum, m) => sum + Math.max(m.amount - (m.money?.paid ?? 0), 0), 0)
+  const paidPct = contract > 0 ? Math.min(100, Math.round((paid / contract) * 100)) : 0
+  const askedPct = contract > 0 ? Math.min(100 - paidPct, Math.round(((asked + approved) / contract) * 100)) : 0
+  return (
+    <>
+      {project.contractType && (
+        <section className="panel stack">
+          <span className="small muted">Contract type</span>
+          <p>{contractText[project.contractType]}</p>
+        </section>
+      )}
+      {contract > 0 && (
+        <div className="stack">
+          <div className="row small num"><span>Paid {paidPct}% of {rupees(contract)}</span><span className="muted">{rupees(Math.max(contract - paid, 0))} left</span></div>
+          <span className="bar" aria-hidden="true"><span className="good" style={{ width: `${paidPct}%` }} /><span className="asked" style={{ width: `${askedPct}%` }} /></span>
+        </div>
+      )}
+      <dl className="figures four num">
+        <div><dt>Contract value</dt><dd>{rupees(project.contractValue) || 'Not set'}</dd></div>
+        <div><dt>Paid so far</dt><dd className="good">{rupees(paid)}</dd></div>
+        <div><dt>{asked > 0 || approved === 0 ? 'Payment asked' : 'Approved, to pay'}</dt><dd className={asked > 0 ? 'waiting' : ''}>{rupees(asked > 0 ? asked : approved)}</dd></div>
+        <div><dt>Left after that</dt><dd>{rupees(Math.max(contract - paid - asked - approved, 0))}</dd></div>
+      </dl>
+    </>
   )
 }
 
@@ -147,7 +193,7 @@ function TermsList({ projectId, role, me, query, members, stages }: Ctx & { memb
       <FilterBar spec={spec} query={query} noun="payment terms" total={list.total} loading={list.loading} />
       <ErrorText error={list.error} />
       {!list.loading && list.items.length === 0 && <p className="muted">No payment terms match.</p>}
-      <ul className="list">
+      <ul className="timeline card" style={{ display: 'block' }}>
         {list.items.map((m) => <TermsRow key={m.id} m={m} projectId={projectId} me={me} role={role} />)}
       </ul>
       <MoreButton shown={list.items.length} total={list.total} loading={list.loading} onMore={list.loadMore} />
@@ -156,23 +202,28 @@ function TermsList({ projectId, role, me, query, members, stages }: Ctx & { memb
   )
 }
 
+const termsTone: Record<string, string> = { PAID: 'good', REQUESTED: 'wait', APPROVED: 'going' }
+
+/** One payment term on the timeline: a dot (green paid, amber asked, navy approved), title and amount, status and what's next. */
 function TermsRow({ m, projectId, me, role }: { m: Milestone; projectId: number; me: number; role: Role }) {
   const turn = turnOf(m, m.status === 'PROPOSED', m.payeeUserId, me, role)
+  const fullyPaid = !!m.money && m.money.paid >= m.amount
+  const tone = fullyPaid ? 'good' : termsTone[m.status] ?? ''
   const next = m.status === 'REQUESTED' && role === 'OWNER' ? 'Approve or reject the payment request'
     : m.status === 'AGREED' && m.payeeUserId === me ? 'You can ask for this payment'
       : turn.answering ? 'Your answer is needed' : ''
   return (
     <li>
-      <a className="item" href={`#/p/${projectId}/terms/${m.id}`} style={{ justifyContent: 'space-between' }}>
-        <span>
-          <strong>{m.title}</strong>
-          <span className="small muted">To {m.payeeName ?? 'a member'}{m.stageCode ? `, when ${stageName({ stageCode: m.stageCode, floor: m.stageFloor }).toLowerCase()} is done` : ''}. Round {m.roundNo}.</span>
-          {next && <span className="small waiting" style={{ display: 'block' }}>{next}</span>}
+      <span className={`tdot ${tone}`} aria-hidden="true" />
+      <a className="tbody" href={`#/p/${projectId}/terms/${m.id}`}>
+        <span className="row"><strong>{m.title}</strong><strong className="num">{rupees(m.amount)}</strong></span>
+        <span className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center' }}>
+          <span className={`pill ${tone}`}>{fullyPaid ? 'Paid' : milestoneStatusName[m.status]}</span>
+          <span className="small muted">To {m.payeeName ?? 'a member'}{m.stageCode ? `, when ${stageName({ stageCode: m.stageCode, floor: m.stageFloor }).toLowerCase()} is done` : ''}. Round {m.roundNo}.
+            {m.money && m.money.paid > 0 && !fullyPaid ? ` Paid ${rupees(m.money.paid)}.` : ''}
+            {m.attachments.length > 0 ? ` ${m.attachments.length} proof photo${m.attachments.length === 1 ? '' : 's'}.` : ''}</span>
         </span>
-        <span className="small num" style={{ textAlign: 'right' }}>
-          {rupees(m.amount)}<br />{milestoneStatusName[m.status]}
-          {m.money && m.money.paid > 0 ? <><br />Paid {rupees(m.money.paid)}</> : null}
-        </span>
+        {next && <span className="small waiting">{next}</span>}
       </a>
     </li>
   )
@@ -247,20 +298,19 @@ function Ledger({ projectId, query }: Ctx) {
       <FilterBar spec={spec} query={query} noun="payments" total={list.total} sum={list.sum} loading={list.loading} />
       <ErrorText error={list.error} />
       {!list.loading && list.items.length === 0 ? <p className="muted">No payments match.</p> : (
-        <div className="table-box">
-          <table className="t num">
-            <thead><tr><th scope="col">Date</th><th scope="col">For</th><th scope="col">Mode</th><th scope="col">Kind</th><th scope="col" className="r">Amount</th></tr></thead>
-            <tbody>
-              {list.items.map((p) => (
-                <tr key={p.id}><td>{day(p.paidOn)}</td>
-                  <td>{p.orderId ? <a href={`#/p/${projectId}/orders/${p.orderId}`}>Order {p.orderId}</a>
-                    : <a href={`#/p/${projectId}/terms/${p.milestoneId}`}>Payment terms</a>}
-                    {p.reference && <span className="small muted" style={{ display: 'block' }}>{p.reference}</span>}</td>
-                  <td>{modeName(p.mode)}</td><td>{p.kind.charAt(0) + p.kind.slice(1).toLowerCase()}</td><td className="r">{rupees(p.amount)}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="list card plain" style={{ display: 'block', paddingTop: 4, paddingBottom: 4 }}>
+          {list.items.map((p) => (
+            <li key={p.id}>
+              <a className="item" href={p.orderId ? `#/p/${projectId}/orders/${p.orderId}` : `#/p/${projectId}/terms/${p.milestoneId}`}>
+                <span>
+                  <strong>{p.orderId ? `Order ${p.orderId}` : 'Payment terms'}</strong>
+                  <span className="small muted num">{[day(p.paidOn), modeName(p.mode), p.kind.charAt(0) + p.kind.slice(1).toLowerCase(), p.reference].filter(Boolean).join(' · ')}</span>
+                </span>
+                <strong className="num">{rupees(p.amount)}</strong>
+              </a>
+            </li>
+          ))}
+        </ul>
       )}
       <MoreButton shown={list.items.length} total={list.total} loading={list.loading} onMore={list.loadMore} />
     </section>
