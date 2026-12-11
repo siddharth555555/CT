@@ -1,9 +1,7 @@
 package com.ct;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
@@ -13,7 +11,6 @@ import java.util.Arrays;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -31,9 +28,6 @@ class AttachmentIntegrationTest extends ApiTestSupport {
 
     private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'};
     private static final byte[] PDF = "%PDF-1.4\n%test bill\n".getBytes(StandardCharsets.US_ASCII);
-
-    @Autowired
-    private JdbcTemplate jdbc;
 
     @Test
     void deliveryPhotosAndBillsOnOrderLines() throws Exception {
@@ -281,23 +275,5 @@ class AttachmentIntegrationTest extends ApiTestSupport {
             throws Exception {
         return mvc.perform(post("/projects/{id}/milestones/{mid}/" + action, projectId, milestoneId)
                 .header("Authorization", bearer(token)));
-    }
-
-    private ResultActions download(String token, long projectId, long attachmentId) throws Exception {
-        return mvc.perform(get("/projects/{id}/attachments/{aid}/file", projectId, attachmentId)
-                .header("Authorization", bearer(token)));
-    }
-
-    private ResultActions remove(String token, long projectId, long attachmentId) throws Exception {
-        return mvc.perform(delete("/projects/{id}/attachments/{aid}", projectId, attachmentId)
-                .header("Authorization", bearer(token)));
-    }
-
-    private String config(String key) {
-        return jdbc.queryForObject("SELECT config_value FROM app_config WHERE config_key = ?", String.class, key);
-    }
-
-    private void setConfig(String key, String value) {
-        jdbc.update("UPDATE app_config SET config_value = ? WHERE config_key = ?", value, key);
     }
 }

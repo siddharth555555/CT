@@ -5,10 +5,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -25,6 +28,9 @@ abstract class ApiTestSupport {
 
     @Autowired
     protected MockMvc mvc;
+
+    @Autowired
+    protected JdbcTemplate jdbc;
 
     /** Logs in with the dummy OTP and returns the token. */
     protected String login(String phone) throws Exception {
@@ -95,6 +101,27 @@ abstract class ApiTestSupport {
         return mvc.perform(post("/projects/{id}/payments", projectId).header("Authorization", bearer(token))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json));
+    }
+
+    /** GET an attachment's file. */
+    protected ResultActions download(String token, long projectId, long attachmentId) throws Exception {
+        return mvc.perform(get("/projects/{id}/attachments/{aid}/file", projectId, attachmentId)
+                .header("Authorization", bearer(token)));
+    }
+
+    /** DELETE an attachment (or vault document). */
+    protected ResultActions remove(String token, long projectId, long attachmentId) throws Exception {
+        return mvc.perform(delete("/projects/{id}/attachments/{aid}", projectId, attachmentId)
+                .header("Authorization", bearer(token)));
+    }
+
+    /** Reads an app_config value, e.g. to put it back after a test changes it. */
+    protected String config(String key) {
+        return jdbc.queryForObject("SELECT config_value FROM app_config WHERE config_key = ?", String.class, key);
+    }
+
+    protected void setConfig(String key, String value) {
+        jdbc.update("UPDATE app_config SET config_value = ? WHERE config_key = ?", value, key);
     }
 
     protected static long idAt(String body, String path) {

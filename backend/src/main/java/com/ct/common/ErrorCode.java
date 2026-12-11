@@ -29,6 +29,7 @@ public enum ErrorCode {
     INVALID_FILE_TYPE(HttpStatus.BAD_REQUEST, "Only photos (JPEG, PNG, WebP) and PDFs can be attached"),
     DUPLICATE_LOG_ITEM(HttpStatus.BAD_REQUEST, "Each item and unit can appear only once in a day's log"),
     DAILY_LOG_EMPTY(HttpStatus.BAD_REQUEST, "Add at least one item used or a note"),
+    INVALID_DOCUMENT_CATEGORY(HttpStatus.BAD_REQUEST, "Category is not in the allowed list"),
     INVALID_LOCATION(HttpStatus.BAD_REQUEST, "Give both latitude and longitude, or neither"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
@@ -82,6 +83,7 @@ public enum ErrorCode {
     ATTACHMENT_LOCKED(HttpStatus.CONFLICT,
             "Files can't be added or removed here any more (confirmed, done, approved or closed)"),
     DAILY_LOG_CLOSED(HttpStatus.CONFLICT, "This day's log can't be changed any more (or the day hasn't come yet)"),
+    DOCUMENT_REPLACED(HttpStatus.CONFLICT, "A newer version of this document is already in the vault"),
     TOO_MANY_ATTACHMENTS(HttpStatus.CONFLICT, "This item already has the most files allowed"),
     DATA_CONFLICT(HttpStatus.CONFLICT, "This conflicts with existing data"),
     CONCURRENT_UPDATE(HttpStatus.CONFLICT, "This was changed by someone else; reload and try again"),

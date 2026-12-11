@@ -38,18 +38,20 @@ public class ConfigService {
     static final String ATTACHMENT_TYPES = "attachment.types";
     static final String ATTACHMENT_MAX_MB = "attachment.max-mb";
     static final String ATTACHMENT_MAX_PER_ITEM = "attachment.max-per-item";
+    static final String DOCUMENT_CATEGORIES = "document.categories";
+    static final String DOCUMENT_MAX_MB = "document.max-mb";
     static final String DAILY_LOG_EDIT_DAYS = "daily-log.edit-days";
     static final String ALERTS_UNCONFIRMED_DAYS = "alerts.unconfirmed-days";
 
     /** File types the app can recognise from their bytes; attachment.types must be a subset. */
     public static final Set<String> KNOWN_FILE_TYPES =
             Set.of("image/jpeg", "image/png", "image/webp", "application/pdf");
-    /** Hard ceiling for attachment.max-mb; matches spring.servlet.multipart.max-file-size. */
+    /** Hard ceiling for attachment.max-mb and document.max-mb; matches spring.servlet.multipart.max-file-size. */
     static final int ATTACHMENT_MB_CEILING = 50;
 
     /** Config rows that hold a list of codes, e.g. CEMENT or SOCIETY_NAME. */
     private static final List<String> CODE_LISTS =
-            List.of(SUPPLY_ITEMS, SUPPLY_UNITS, PAYMENT_MODES, PROJECT_ATTRIBUTES);
+            List.of(SUPPLY_ITEMS, SUPPLY_UNITS, PAYMENT_MODES, PROJECT_ATTRIBUTES, DOCUMENT_CATEGORIES);
     private static final String CODE_REGEX = "[A-Z][A-Z0-9_]*";
 
     private static final Logger log = LoggerFactory.getLogger(ConfigService.class);
@@ -168,6 +170,16 @@ public class ConfigService {
         return intIn(ATTACHMENT_MAX_PER_ITEM, required(ATTACHMENT_MAX_PER_ITEM), 1, 100);
     }
 
+    /** Kinds of vault document, e.g. DRAWING, APPROVAL. */
+    public Set<String> documentCategories() {
+        return Set.copyOf(splitList(required(DOCUMENT_CATEGORIES)));
+    }
+
+    /** Largest vault document in bytes. */
+    public long documentMaxBytes() {
+        return intIn(DOCUMENT_MAX_MB, required(DOCUMENT_MAX_MB), 1, ATTACHMENT_MB_CEILING) * 1024L * 1024L;
+    }
+
     /** How many past days a daily log can still be saved (0 = today only). */
     public int dailyLogEditDays() {
         return intIn(DAILY_LOG_EDIT_DAYS, required(DAILY_LOG_EDIT_DAYS), 0, 7);
@@ -227,6 +239,7 @@ public class ConfigService {
         }
         checkInt(rows, ATTACHMENT_MAX_MB, 1, ATTACHMENT_MB_CEILING, errors);
         checkInt(rows, ATTACHMENT_MAX_PER_ITEM, 1, 100, errors);
+        checkInt(rows, DOCUMENT_MAX_MB, 1, ATTACHMENT_MB_CEILING, errors);
         checkInt(rows, DAILY_LOG_EDIT_DAYS, 0, 7, errors);
         checkInt(rows, ALERTS_UNCONFIRMED_DAYS, 1, 30, errors);
 

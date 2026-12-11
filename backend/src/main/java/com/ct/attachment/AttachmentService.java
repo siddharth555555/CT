@@ -53,7 +53,10 @@ import java.util.UUID;
  *   <li>Files lock (ATTACHMENT_LOCKED) once the item is settled: a confirmed delivery, a cancelled or
  *       rejected order, a DONE stage, an approved (or never agreed) milestone, a day past the daily log's
  *       edit window.</li>
- *   <li>Only the uploader removes a file, under the same lock. Removal hides the row; the file stays.</li>
+ *   <li>Only the uploader removes a file, under the same lock. Removal hides the row; the file stays.
+ *       Removing the newest version of a vault document makes the version before it the latest again.</li>
+ *   <li>Vault documents ({@link DocumentService}) never lock; an ONLY_ME document is "not found" for
+ *       everyone but its uploader.</li>
  * </ul>
  */
 @Service
@@ -174,9 +177,10 @@ public class AttachmentService {
 
     /**
      * Opens a file for download, if the caller may see the item it's on: orders need VIEW_ORDERS (and a
-     * supplier only their own), stages and milestones VIEW_PROJECT.
+     * supplier only their own), stages, milestones, days and vault documents VIEW_PROJECT.
      *
-     * @throws ApiException ATTACHMENT_NOT_FOUND if missing, removed or in another project
+     * @throws ApiException ATTACHMENT_NOT_FOUND if missing, removed, in another project, or a document
+     *                      only its uploader may see
      */
     @Transactional(readOnly = true)
     public Download open(Long projectId, Long attachmentId) {
@@ -207,6 +211,11 @@ public class AttachmentService {
             case SIGN_OFF -> requireOpen(stages.getOrThrow(attachment.getStageId(), projectId));
             case PAYMENT_REQUEST -> requireOpen(milestones.getOrThrow(attachment.getMilestoneId(), projectId));
             case DAILY_LOG -> requireOpen(dailyLogs.getOrThrow(attachment.getDailyLogId()));
+            case DOCUMENT -> {
+                if (attachment.getReplacesId() != null && attachment.isLatest()) {
+                    attachments.findById(attachment.getReplacesId()).ifPresent(Attachment::markLatest);
+                }
+            }
         }
         attachment.remove();
         audit.record(projectId, AuditTarget.ATTACHMENT, attachmentId, AuditAction.REMOVED, describe(attachment));
@@ -226,6 +235,8 @@ public class AttachmentService {
             }
         } else if (!access.has(projectId, Permission.VIEW_PROJECT)) {
             throw new ApiException(ErrorCode.ACCESS_DENIED);
+        } else if (!attachment.visibleTo(CurrentUser.id())) {
+            throw new ApiException(ErrorCode.ATTACHMENT_NOT_FOUND);
         }
         return attachment;
     }
@@ -271,10 +282,24 @@ public class AttachmentService {
 
     /** Checks the file, writes it to storage, then records it. */
     private AttachmentResponse store(Long projectId, AttachmentPurpose purpose, Long targetId, MultipartFile file) {
+        StoredFile stored = write(projectId, file, configService.attachmentMaxBytes());
+        Attachment saved = attachments.saveAndFlush(new Attachment(projectId, purpose, targetId,
+                stored.name(), stored.type(), stored.size(), stored.key()));
+        audit.record(projectId, AuditTarget.ATTACHMENT, saved.getId(), AuditAction.ADDED, describe(saved));
+        return AttachmentResponse.from(saved);
+    }
+
+    /**
+     * Checks an upload (present, at most {@code maxBytes}, an allowed type by its bytes) and writes it to
+     * storage under a new key. Shared with the document vault, which has its own size limit.
+     *
+     * @throws ApiException FILE_REQUIRED, FILE_TOO_LARGE or INVALID_FILE_TYPE
+     */
+    StoredFile write(Long projectId, MultipartFile file, long maxBytes) {
         if (file == null || file.isEmpty()) {
             throw new ApiException(ErrorCode.FILE_REQUIRED);
         }
-        if (file.getSize() > configService.attachmentMaxBytes()) {
+        if (file.getSize() > maxBytes) {
             throw new ApiException(ErrorCode.FILE_TOO_LARGE);
         }
         byte[] bytes;
@@ -289,20 +314,26 @@ public class AttachmentService {
         }
         String key = "projects/" + projectId + "/" + UUID.randomUUID() + EXTENSIONS.get(type);
         storage.put(key, bytes, type);
-        Attachment saved = attachments.saveAndFlush(new Attachment(projectId, purpose, targetId,
-                cleanName(file.getOriginalFilename(), type), type, bytes.length, key));
-        audit.record(projectId, AuditTarget.ATTACHMENT, saved.getId(), AuditAction.ADDED, describe(saved));
-        return AttachmentResponse.from(saved);
+        return new StoredFile(key, cleanName(file.getOriginalFilename(), type), type, bytes.length);
     }
 
-    /** "DELIVERY photo.jpg on delivery 12", for the audit detail. */
-    private static String describe(Attachment a) {
+    /**
+     * "DELIVERY photo.jpg on delivery 12", for the audit detail. A document only-for-its-uploader says just
+     * that, so the history (which the owner reads) doesn't show what it is.
+     */
+    static String describe(Attachment a) {
+        if (a.getPurpose() == AttachmentPurpose.DOCUMENT) {
+            return a.getVisibility() == DocumentVisibility.ONLY_ME ? "private document"
+                    : "DOCUMENT " + a.getTitle() + " (" + a.getCategory() + ", v" + a.getRevision() + ") "
+                    + a.getFileName();
+        }
         String on = switch (a.getPurpose()) {
             case DELIVERY -> "delivery " + a.getDeliveryId();
             case BILL -> "order line " + a.getOrderLineId();
             case SIGN_OFF -> "stage " + a.getStageId();
             case PAYMENT_REQUEST -> "milestone " + a.getMilestoneId();
             case DAILY_LOG -> "daily log " + a.getDailyLogId();
+            case DOCUMENT -> "the site";
         };
         return a.getPurpose() + " " + a.getFileName() + " on " + on;
     }

@@ -10,9 +10,6 @@ import jakarta.persistence.criteria.Predicate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
@@ -80,9 +77,7 @@ public class AuditLog {
             return cb.and(where.toArray(Predicate[]::new));
         };
         Page<AuditEvent> page = events.findAll(spec, params.pageable("createdAt", "id"));
-        Map<Long, AppUser> by = users.findAllById(page.getContent().stream().map(AuditEvent::getCreatedBy)
-                        .filter(Objects::nonNull).distinct().toList()).stream()
-                .collect(Collectors.toMap(AppUser::getId, Function.identity()));
+        Map<Long, AppUser> by = users.byIds(page.getContent().stream().map(AuditEvent::getCreatedBy).toList());
         return PageResponse.of(page, e -> AuditEventResponse.from(e, by.get(e.getCreatedBy())));
     }
 }
