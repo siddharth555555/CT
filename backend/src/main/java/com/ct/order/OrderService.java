@@ -314,8 +314,8 @@ public class OrderService {
      * Sets a line's bill number, date and amount (replacing what was there). Also when a truck comes with
      * its bill.
      *
-     * @throws ApiException ACCESS_DENIED if the caller may not see the order's rates (a contractor's order
-     *                      on a material-supply job, for the owner side)
+     * @throws ApiException ACCESS_DENIED for an amount, if the caller may not see the order's rates (a
+     *                      contractor's order on a material-supply job, for the owner side)
      */
     @Transactional
     public OrderResponse setBill(Long projectId, Long orderId, Long lineId, BillRequest request) {
@@ -326,7 +326,10 @@ public class OrderService {
 
     private void setBill(Long projectId, PurchaseOrder order, OrderLine line, String billNo, LocalDate billDate,
                          BigDecimal billAmount) {
-        requireRates(projectId, order);
+        // A bill number and date aren't secret; an amount (new or one already there) is the buyer's.
+        if (billAmount != null || line.getBillAmount() != null) {
+            requireRates(projectId, order);
+        }
         Changes changes = new Changes().field("no", line.getBillNo(), billNo).field("date", line.getBillDate(), billDate)
                 .field("amount", line.getBillAmount(), billAmount);
         order.setBill(line.getId(), billNo, billDate, billAmount);

@@ -172,7 +172,22 @@ async function main() {
   const flat = await call(owner, 'POST', '/projects', { name: 'Flat 1204, DLF Park', projectType: 'RENOVATION', contractValue: 900000 })
   await call(owner, 'POST', `/projects/${flat.id}/members`, { phone: architect.phone, name: architect.name, role: 'ARCHITECT' })
 
-  console.log('Demo data loaded: 2 sites, 6 people, 2 suppliers, 3 orders, 1 agreement (round 4), 3 payment terms, 5 payments, 2 daily logs.')
+  // A third site set up by the contractor himself (labour + material), with the owner invited. A truck
+  // of cement is logged as it arrives, with no order before; its rate and bill stay with the contractor.
+  const verma = await call(contractor, 'POST', '/projects', {
+    name: 'Verma house, Sector 57', projectType: 'NEW_BUILD', floors: 1, contractType: 'LABOUR_MATERIAL',
+    myRole: 'CONTRACTOR', ownerPhone: owner.phone,
+  })
+  const V = `/projects/${verma.id}`
+  await call(contractor, 'POST', `${V}/start`)
+  const raviV = await call(contractor, 'POST', `${V}/suppliers`, { phone: supplier.phone, name: supplier.name, items: ['CEMENT'] })
+  const truck = await call(contractor, 'POST', `${V}/deliveries`, {
+    supplierId: raviV.supplierId, item: 'CEMENT', unit: 'BAG', rate: 395,
+    delivery: { quantity: 120, latitude: 28.4089, longitude: 77.0418, billNo: 'RT-2210', billAmount: 47400 },
+  })
+  await call(contractor, 'POST', `${V}/payments`, { orderId: truck.id, amount: 20000, mode: 'CASH', kind: 'PART' })
+
+  console.log('Demo data loaded: 3 sites, 6 people, 2 suppliers, 4 orders, 1 agreement (round 4), 3 payment terms, 6 payments, 2 daily logs.')
 }
 
 main().catch((e) => {

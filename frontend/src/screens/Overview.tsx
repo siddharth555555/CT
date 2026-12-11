@@ -8,7 +8,7 @@ import { api, type Page as ApiPage, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
 import { addDays, day, deliveryName, itemName, memberRoles, modeName, milestoneStatusName, qty, roleName, rupees, stageName, todayIso, unitName } from '../format'
 import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs, StockTable } from '../ui'
-import { canLogWork, inviteLink, needsFor, readyOn } from '../rules'
+import { canLogWork, inviteLink, managesSite, needsFor, readyOn } from '../rules'
 
 interface Ctx { projectId: number; role: Role; me: number }
 
@@ -34,7 +34,7 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
   const [project, stages, milestones, orders, members, suppliers, stock, paymentPage, agreements, alerts] = data
   const payments = paymentPage.items
   const needs = needsFor({ projectId, me, role, stages, milestones, orders, agreements, alerts })
-  const owner = role === 'OWNER'
+  const manages = managesSite(role, project.siteLead)
 
   const paid = paymentPage.sum ?? 0
   // Owed only for what has arrived: delivered value minus paid, per order (advances can make it negative).
@@ -54,7 +54,7 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
       sub={`${project.projectType === 'NEW_BUILD' ? `New build, ${project.floors === 1 ? 'ground floor only' : `ground + ${(project.floors ?? 1) - 1} ${project.floors === 2 ? 'floor' : 'floors'}`}` : 'Renovation'}. ${project.startDate ? `Site work started ${day(project.startDate)}.` : 'Site work not started.'}`}
       tabs={<ProjectTabs projectId={projectId} role={role} current="overview" />}
     >
-      {project.status === 'PLANNING' && owner && (
+      {project.status === 'PLANNING' && manages && (
         <div className="panel callout stack">
           <p>Planning stages can be worked on now. Start site work when construction begins.</p>
           <button className="btn" type="button" disabled={start.busy}
@@ -146,35 +146,35 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
         <ul className="people">
           {members.map((m) => (
             <li key={m.memberId}><strong style={{ fontWeight: 600 }}>{m.name ?? m.phone}</strong><br /><span className="muted">{roleName[m.role]}</span>
-              {!m.joined && <Invite owner={owner} phone={m.phone} name={m.name} project={project.name} as={roleName[m.role].toLowerCase()} />}
+              {!m.joined && <Invite canSend={manages} phone={m.phone} name={m.name} project={project.name} as={roleName[m.role].toLowerCase()} />}
             </li>
           ))}
           {suppliers.map((s) => (
             <li key={`s-${s.supplierId}`}><strong style={{ fontWeight: 600 }}>{s.name ?? s.phone}</strong><br /><span className="muted">Supplier: {s.items.map(itemName).join(', ').toLowerCase()}</span>
-              {!s.joined && <Invite owner={owner} phone={s.phone} name={s.name} project={project.name} as="a supplier" />}
+              {!s.joined && <Invite canSend={manages} phone={s.phone} name={s.name} project={project.name} as="a supplier" />}
             </li>
           ))}
         </ul>
-        {owner && <AddPeople projectId={projectId} onAdded={reload} />}
+        {manages && <AddPeople projectId={projectId} onAdded={reload} />}
       </section>
     </Page>
   )
 }
 
 /**
- * "Invited, not joined yet" under someone who hasn't logged in (F02). The owner gets a button that opens
+ * "Invited, not joined yet" under someone who hasn't logged in (F02). The owner (or site lead) gets a button that opens
  * WhatsApp with the invite ready to send from their own phone.
  */
-function Invite({ owner, phone, name, project, as }: { owner: boolean; phone: string; name: string | null; project: string; as: string }) {
+function Invite({ canSend, phone, name, project, as }: { canSend: boolean; phone: string; name: string | null; project: string; as: string }) {
   return (
     <span className="small" style={{ display: 'block' }}>
       <span className="waiting">Invited, not joined yet.</span>{' '}
-      {owner && <a href={inviteLink(phone, name, project, as)} target="_blank" rel="noreferrer">Send invite on WhatsApp</a>}
+      {canSend && <a href={inviteLink(phone, name, project, as)} target="_blank" rel="noreferrer">Send invite on WhatsApp</a>}
     </span>
   )
 }
 
-/** Owner-only forms to add a member (by role) or link a supplier (with the items they supply). */
+/** Forms to add a member (by role) or link a supplier, for the owner or the contractor who set the site up. */
 function AddPeople({ projectId, onAdded }: { projectId: number; onAdded: () => void }) {
   const [kind, setKind] = useState<'member' | 'supplier'>('member')
   const [phone, setPhone] = useState('')

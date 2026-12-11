@@ -24,9 +24,11 @@ export interface Attachment {
 }
 export interface User { id: number; phone: string; name: string | null }
 export interface LoginResponse { token: string; expiresAt: string; user: User }
-export interface ProjectSummary { id: number; name: string; myRole: Role; projectType: ProjectType | null; status: ProjectStatus | null }
+/** `siteLead`: the caller set the site up as its contractor, so may also add people and edit the site. */
+export interface ProjectSummary { id: number; name: string; myRole: Role; siteLead: boolean; projectType: ProjectType | null; status: ProjectStatus | null }
+export type ContractType = 'LABOUR_ONLY' | 'LABOUR_MATERIAL' | 'TURNKEY'
 export interface Project {
-  id: number; name: string; myRole: Role; projectType: ProjectType; contractType: string | null
+  id: number; name: string; myRole: Role; siteLead: boolean; projectType: ProjectType; contractType: ContractType | null
   budget: number | null; contractValue: number | null; floors: number | null; status: ProjectStatus
   startDate: string | null; targetEndDate: string | null; attributes: Record<string, string>; createdAt: string
 }
@@ -83,9 +85,13 @@ export interface OrderLine {
   deliveries: Delivery[]; attachments: Attachment[]
 }
 /** billed (sum of bill amounts) is null with no bill amounts or without access to money. */
+/**
+ * `boughtBy`: whose money pays for it. A contractor's order (labour + material and turnkey jobs) shows its
+ * rates, bill amount, bill files and money only to him and the supplier.
+ */
 export interface Order {
   id: number; supplierId: number; supplierName: string | null; supplierPhone: string; status: OrderStatus
-  notes: string | null; lines: OrderLine[]; money: Money | null; billed: number | null; payments: Payment[] | null
+  boughtBy: 'OWNER' | 'CONTRACTOR'; notes: string | null; lines: OrderLine[]; money: Money | null; billed: number | null; payments: Payment[] | null
   placedBy: number; placedAt: string
 }
 /** inStock = delivered minus used (daily log); below zero means more was logged than delivered. */
@@ -222,6 +228,7 @@ function qs(query: ListQuery = {}): string {
 }
 
 export type TermsAction = 'accept' | 'decline' | 'withdraw'
+export interface DeliveryBody { quantity: number; deliveredOn?: string; latitude?: number; longitude?: number; billNo?: string; billDate?: string; billAmount?: number }
 export interface MilestoneBody { title: string; amount: number; payeeUserId: number; stageId?: number; terms?: string; note?: string }
 export interface AgreementBody { partyUserId?: number; title: string; terms: string; amount?: number; note?: string }
 
@@ -232,7 +239,11 @@ export const api = {
 
   projects: () => request<ProjectSummary[]>('GET', '/projects'),
   project: (id: number) => request<Project>('GET', p(id)),
-  createProject: (body: { name: string; projectType: ProjectType; floors?: number; contractValue?: number }) =>
+  /** myRole CONTRACTOR sets the site up as its contractor, with the owner invited by phone if given. */
+  createProject: (body: {
+    name: string; projectType: ProjectType; floors?: number; contractValue?: number; contractType?: ContractType
+    myRole?: 'OWNER' | 'CONTRACTOR'; ownerPhone?: string; ownerName?: string
+  }) =>
     request<Project>('POST', '/projects', body),
   startProject: (id: number) => request<Project>('POST', `${p(id)}/start`),
   members: (id: number) => request<Member[]>('GET', `${p(id)}/members`),
@@ -275,8 +286,11 @@ export const api = {
   orderAction: (id: number, orderId: number, action: 'accept' | 'reject' | 'cancel') =>
     request<Order>('POST', `${p(id)}/orders/${orderId}/${action}`),
   /** One truck; latitude/longitude both or neither. */
-  recordDelivery: (id: number, orderId: number, lineId: number, body: { quantity: number; deliveredOn?: string; latitude?: number; longitude?: number; billNo?: string; billDate?: string; billAmount?: number }) =>
+  recordDelivery: (id: number, orderId: number, lineId: number, body: DeliveryBody) =>
     request<Order>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/delivery`, body),
+  /** A truck logged as it arrives, with no order before: makes the order and the truck in one step. */
+  truckArrived: (id: number, body: { supplierId: number; item: string; unit: string; rate?: number; delivery: DeliveryBody }) =>
+    request<Order>('POST', `${p(id)}/deliveries`, body),
   /** A recount of one truck; it goes back to the site for checking. */
   correctDelivery: (id: number, orderId: number, deliveryId: number, quantity: number) =>
     request<Order>('PUT', `${p(id)}/orders/${orderId}/deliveries/${deliveryId}`, { quantity }),

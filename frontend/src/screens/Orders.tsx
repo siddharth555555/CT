@@ -1,12 +1,15 @@
-/** Stock on site (order lines minus the daily log), then orders filtered and paged on the server, and a form to place one. */
+/**
+ * Stock on site (order lines minus the daily log), a quick form for a truck that just arrived with no
+ * order, then orders filtered and paged on the server, and a form to place one.
+ */
 import { useState, type FormEvent } from 'react'
 import { api, type OrderStatus, type ProjectSupplier, type Role } from '../api'
-import { go, useAction, useLoad, usePaged } from '../hooks'
+import { go, here, useAction, useLoad, usePaged } from '../hooks'
 import { FilterBar, MoreButton } from '../filters'
 import { filterKey, listQuery, type FilterSpec } from '../listing'
-import { itemName, orderStatusName, unitName, units, qty, rupees } from '../format'
+import { itemName, orderStatusName, todayIso, unitName, units, qty, rupees } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs, StockTable } from '../ui'
-import { trucksToCheck } from '../rules'
+import { canRecordDelivery, trucksToCheck } from '../rules'
 
 const statuses: OrderStatus[] = ['PLACED', 'ACCEPTED', 'PARTLY_DELIVERED', 'DELIVERED', 'REJECTED', 'CANCELLED']
 
@@ -35,6 +38,8 @@ export default function Orders({ projectId, role, query }: { projectId: number; 
         <h2 id="stock">Stock</h2>
         <StockTable stock={stock} />
       </section>
+
+      {role !== 'SUPPLIER' && canRecordDelivery(role) && suppliers.length > 0 && <TruckArrived projectId={projectId} suppliers={suppliers} />}
 
       <section aria-labelledby="orders">
         <h2 id="orders">Orders</h2>
@@ -67,6 +72,78 @@ export default function Orders({ projectId, role, query }: { projectId: number; 
 
       {canOrder && <PlaceOrder projectId={projectId} suppliers={suppliers} />}
     </Page>
+  )
+}
+
+/**
+ * A truck at the gate with no order placed before: who sent it, what and how much, where the phone is,
+ * and the bill if it came along. Saves the order and the truck together, then opens the order.
+ */
+function TruckArrived({ projectId, suppliers }: { projectId: number; suppliers: ProjectSupplier[] }) {
+  const [supplierId, setSupplierId] = useState<number | ''>('')
+  const [item, setItem] = useState('')
+  const [unit, setUnit] = useState('BAG')
+  const [quantity, setQuantity] = useState('')
+  const [rate, setRate] = useState('')
+  const [withPlace, setWithPlace] = useState(true)
+  const [billNo, setBillNo] = useState('')
+  const [billAmount, setBillAmount] = useState('')
+  const action = useAction()
+  const items = suppliers.find((s) => s.supplierId === supplierId)?.items ?? []
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (supplierId === '') return
+    void action.run(async () => {
+      const place = withPlace ? await here() : undefined
+      const order = await api.truckArrived(projectId, {
+        supplierId, item, unit, rate: rate ? Number(rate) : undefined,
+        delivery: {
+          quantity: Number(quantity), deliveredOn: todayIso(), ...place,
+          billNo: billNo.trim() || undefined, billAmount: billNo.trim() && billAmount ? Number(billAmount) : undefined,
+        },
+      })
+      go(`/p/${projectId}/orders/${order.id}`)
+    })
+  }
+
+  return (
+    <details className="panel">
+      <summary>A truck just arrived</summary>
+      <form className="form" onSubmit={submit}>
+        <p className="small muted">No order needed. This saves the order and the truck together.</p>
+        <label>From
+          <select required value={supplierId} onChange={(e) => { setSupplierId(e.target.value ? Number(e.target.value) : ''); setItem('') }}>
+            <option value="">Choose the supplier</option>
+            {suppliers.map((s) => <option key={s.supplierId} value={s.supplierId}>{s.name ?? s.phone}</option>)}
+          </select>
+        </label>
+        <div className="pair">
+          <label>Item
+            <select required value={item} onChange={(e) => setItem(e.target.value)}>
+              <option value="">Choose</option>
+              {items.map((it) => <option key={it} value={it}>{itemName(it)}</option>)}
+            </select>
+          </label>
+          <label>Unit
+            <select value={unit} onChange={(e) => setUnit(e.target.value)}>
+              {units.map((u) => <option key={u} value={u}>{unitName(u)}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="pair">
+          <label>Quantity<input type="number" min={0} step="any" required value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>
+          <label>Rate (₹)<span className="hint">Optional</span><input type="number" min={0} step="any" value={rate} onChange={(e) => setRate(e.target.value)} /></label>
+        </div>
+        <label className="check"><input type="checkbox" checked={withPlace} onChange={(e) => setWithPlace(e.target.checked)} /> Add where I am now<span className="hint">Proof the truck reached the site. Your phone may ask first.</span></label>
+        <div className="pair">
+          <label>Bill number<span className="hint">Optional</span><input maxLength={60} value={billNo} onChange={(e) => setBillNo(e.target.value)} /></label>
+          <label>Bill amount (₹)<span className="hint">With GST</span><input type="number" min={0} step="any" disabled={!billNo.trim()} value={billAmount} onChange={(e) => setBillAmount(e.target.value)} /></label>
+        </div>
+        <button className="btn" type="submit" disabled={action.busy}>{action.busy ? 'Saving…' : 'Save truck'}</button>
+        <ErrorText error={action.error} />
+      </form>
+    </details>
   )
 }
 
