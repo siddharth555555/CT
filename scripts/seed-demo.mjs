@@ -128,19 +128,30 @@ async function main() {
   const O = `${P}/orders/${o.id}`
   await call(supplier, 'POST', `${O}/accept`)
   const [cement, steel] = o.lines
-  await call(supplier, 'POST', `${O}/lines/${steel.id}/delivery`, { quantity: 4, deliveredOn: daysAgo(20), billNo: 'B-2190', billDate: daysAgo(20) })
-  await call(supervisor, 'POST', `${O}/lines/${steel.id}/confirm`)
-  await call(supplier, 'POST', `${O}/lines/${cement.id}/delivery`, { quantity: 160, deliveredOn: daysAgo(15), billNo: 'B-2231', billDate: daysAgo(15) })
-  await call(supervisor, 'POST', `${O}/lines/${cement.id}/confirm`)
+  // Each delivery is one truck; the site checks each truck. Locations are near the site in Gurugram.
+  const site = { latitude: 28.4595, longitude: 77.0266 }
+  const lastTruck = (order, line) => order.lines.find((l) => l.id === line.id).deliveries.at(-1).id
+  o = await call(supplier, 'POST', `${O}/lines/${steel.id}/delivery`, { quantity: 4, deliveredOn: daysAgo(20), ...site, billNo: 'B-2190', billDate: daysAgo(20), billAmount: 248000 })
+  await call(supervisor, 'POST', `${O}/deliveries/${lastTruck(o, steel)}/confirm`)
+  o = await call(supplier, 'POST', `${O}/lines/${cement.id}/delivery`, { quantity: 100, deliveredOn: daysAgo(15), ...site })
+  await call(supervisor, 'POST', `${O}/deliveries/${lastTruck(o, cement)}/confirm`)
+  // The second cement truck was counted short on site; Ravi recounted and the site confirmed.
+  o = await call(supplier, 'POST', `${O}/lines/${cement.id}/delivery`, { quantity: 70, deliveredOn: daysAgo(15), ...site })
+  const short = lastTruck(o, cement)
+  await call(supervisor, 'POST', `${O}/deliveries/${short}/dispute`)
+  await call(supplier, 'PUT', `${O}/deliveries/${short}`, { quantity: 60 })
+  await call(supervisor, 'POST', `${O}/deliveries/${short}/confirm`)
   await call(supplier, 'POST', `${O}/lines/${cement.id}/delivery`, { quantity: 120, deliveredOn: daysAgo(1) })
+  // Ravi billed all 300 bags though 280 have come: shows as "bill too high" until the rest arrives.
+  await call(supplier, 'PUT', `${O}/lines/${cement.id}/bill`, { billNo: 'B-2231', billDate: daysAgo(1), billAmount: 123000 })
   await call(owner, 'POST', `${P}/payments`, { orderId: o.id, amount: 50000, mode: 'BANK_TRANSFER', kind: 'ADVANCE', paidOn: daysAgo(22) })
   await call(owner, 'POST', `${P}/payments`, { orderId: o.id, amount: 279000, mode: 'UPI', kind: 'PART', paidOn: daysAgo(4), reference: 'UPI 3381' })
 
   // Order 2 (Gupta, contact only): the owner accepts and records for him; delivered, checked, part paid.
   o = await call(owner, 'POST', `${P}/orders`, { supplierId: gupta.supplierId, lines: [{ item: 'SAND', unit: 'TRUCK', quantity: 6, rate: 4500 }] })
   await call(owner, 'POST', `${P}/orders/${o.id}/accept`)
-  await call(owner, 'POST', `${P}/orders/${o.id}/lines/${o.lines[0].id}/delivery`, { quantity: 6, deliveredOn: daysAgo(12) })
-  await call(supervisor, 'POST', `${P}/orders/${o.id}/lines/${o.lines[0].id}/confirm`)
+  o = await call(owner, 'POST', `${P}/orders/${o.id}/lines/${o.lines[0].id}/delivery`, { quantity: 6, deliveredOn: daysAgo(12) })
+  await call(supervisor, 'POST', `${P}/orders/${o.id}/deliveries/${o.lines[0].deliveries[0].id}/confirm`)
   await call(owner, 'POST', `${P}/payments`, { orderId: o.id, amount: 15000, mode: 'CASH', kind: 'PART', paidOn: daysAgo(11) })
 
   // Daily log: what the contractor used yesterday and today (only these two days are open).

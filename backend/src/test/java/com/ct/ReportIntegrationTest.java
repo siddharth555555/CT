@@ -7,6 +7,8 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.LocalDate;
 
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -50,10 +52,12 @@ class ReportIntegrationTest extends ApiTestSupport {
         long cement = idAt(order, "$.lines[0].id");
         long sand = idAt(order, "$.lines[1].id");
         orderAction(supplier, projectId, orderId, "accept").andExpect(status().isOk());
-        deliver(supplier, projectId, orderId, cement, "{\"quantity\":30,\"deliveredOn\":\"" + fiveDaysAgo + "\"}")
-                .andExpect(status().isOk());
-        deliver(supplier, projectId, orderId, sand, "{\"quantity\":100}").andExpect(status().isOk());
-        lineAction(supervisor, projectId, orderId, sand, "dispute").andExpect(status().isOk());
+        long cementTruck = idAt(deliver(supplier, projectId, orderId, cement,
+                        "{\"quantity\":30,\"deliveredOn\":\"" + fiveDaysAgo + "\"}")
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.lines[0].deliveries[0].id");
+        long sandTruck = idAt(deliver(supplier, projectId, orderId, sand, "{\"quantity\":100}")
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.lines[1].deliveries[0].id");
+        deliveryAction(supervisor, projectId, orderId, sandTruck, "dispute").andExpect(status().isOk());
 
         // Contractor logs more cement than arrived
         mvc.perform(put("/projects/{id}/daily-logs/{d}", projectId, today).header("Authorization", bearer(contractor))
@@ -68,12 +72,13 @@ class ReportIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$[0].quantity").value(10))
                 .andExpect(jsonPath("$[1].type").value("DELIVERY_UNCONFIRMED"))
                 .andExpect(jsonPath("$[1].lineId").value(cement))
+                .andExpect(jsonPath("$[1].deliveryId").value(cementTruck))
                 .andExpect(jsonPath("$[1].since").value(fiveDaysAgo.toString()))
                 .andExpect(jsonPath("$[2].type").value("DELIVERY_DISPUTED"))
                 .andExpect(jsonPath("$[2].orderId").value(orderId));
 
         // Checking the cement clears its alert; overuse stays
-        lineAction(supervisor, projectId, orderId, cement, "confirm").andExpect(status().isOk());
+        deliveryAction(supervisor, projectId, orderId, cementTruck, "confirm").andExpect(status().isOk());
         alerts(owner, projectId)
                 .andExpect(jsonPath("$", hasSize(2)))
                 .andExpect(jsonPath("$[1].type").value("DELIVERY_DISPUTED"));
@@ -97,7 +102,9 @@ class ReportIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.log.items[0].quantity").value(40))
                 .andExpect(jsonPath("$.deliveries", hasSize(1)))
                 .andExpect(jsonPath("$.deliveries[0].item").value("SAND"))
-                .andExpect(jsonPath("$.deliveries[0].deliveryStatus").value("DISPUTED"))
+                .andExpect(jsonPath("$.deliveries[0].deliveryId").value(sandTruck))
+                .andExpect(jsonPath("$.deliveries[0].quantity").value(100))
+                .andExpect(jsonPath("$.deliveries[0].status").value("DISPUTED"))
                 .andExpect(jsonPath("$.stages", hasSize(1)))
                 .andExpect(jsonPath("$.stages[0].id").value(foundation))
                 .andExpect(jsonPath("$.stages[0].started").value(true))
@@ -113,12 +120,20 @@ class ReportIntegrationTest extends ApiTestSupport {
         summary(owner, projectId, "?date=" + fiveDaysAgo)
                 .andExpect(jsonPath("$.log").doesNotExist())
                 .andExpect(jsonPath("$.deliveries[0].item").value("CEMENT"))
-                .andExpect(jsonPath("$.deliveries[0].deliveryStatus").value("CONFIRMED"))
+                .andExpect(jsonPath("$.deliveries[0].status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.stages", hasSize(0)))
                 .andExpect(jsonPath("$.payments", hasSize(0)))
                 .andExpect(jsonPath("$.paidTotal").value(0));
         summary(owner, projectId, "?date=yesterday").andExpect(status().isBadRequest());
         summary(supplier, projectId, "").andExpect(status().isForbidden());
+
+        // All of the above is in the owner's history (F05)
+        mvc.perform(get("/projects/{id}/history?target=STAGE,PAYMENT,DAILY_LOG,ORDER", projectId)
+                        .header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$.items[*].action", containsInAnyOrder(
+                        "RECORDED", "STATUS_CHANGED", "CREATED", "ACCEPTED", "PLACED")))
+                .andExpect(jsonPath("$.items[?(@.target == 'DAILY_LOG')].detail",
+                        contains(today + ": CEMENT 40 BAG; note: Columns")));
     }
 
     private ResultActions alerts(String token, long projectId) throws Exception {

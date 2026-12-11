@@ -22,7 +22,7 @@ export default function Money(ctx: Ctx) {
   const segments: [View, string][] = [['agreements', 'Agreements'], ['terms', 'Payment terms'], ['ledger', 'Ledger']]
   return (
     <Page back={{ href: `#/p/${projectId}`, label: 'Overview' }} title="Money"
-      tabs={<ProjectTabs projectId={projectId} current="money" />}>
+      tabs={<ProjectTabs projectId={projectId} role={ctx.role} current="money" />}>
       <nav className="segments" aria-label="Money views">
         {segments.map(([key, label]) => (
           <a key={key} href={`#/p/${projectId}/money?view=${key}`} aria-current={key === view ? 'page' : undefined}>{label}</a>

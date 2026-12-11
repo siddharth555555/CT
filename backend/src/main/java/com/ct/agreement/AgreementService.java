@@ -1,5 +1,8 @@
 package com.ct.agreement;
 
+import com.ct.audit.AuditAction;
+import com.ct.audit.AuditLog;
+import com.ct.audit.AuditTarget;
 import com.ct.agreement.dto.AgreementRequest;
 import com.ct.agreement.dto.AgreementResponse;
 import com.ct.common.ApiException;
@@ -36,9 +39,11 @@ public class AgreementService {
     private final TermsRoundRepository rounds;
     private final ProjectRepository projects;
     private final TermsSides sides;
+    private final AuditLog audit;
 
     public AgreementService(AgreementRepository agreements, TermsRoundRepository rounds, ProjectRepository projects,
-                            TermsSides sides) {
+                            TermsSides sides, AuditLog audit) {
+        this.audit = audit;
         this.agreements = agreements;
         this.rounds = rounds;
         this.projects = projects;
@@ -57,6 +62,7 @@ public class AgreementService {
         Agreement agreement = agreements.save(new Agreement(project, party, request.title().trim(),
                 request.terms().trim(), request.amount(), CurrentUser.id()));
         rounds.save(TermsRound.of(agreement, Text.trimToNull(request.note())));
+        audit.record(projectId, AuditTarget.AGREEMENT, agreement.getId(), AuditAction.PROPOSED, terms(agreement));
         return saved(agreement);
     }
 
@@ -67,6 +73,7 @@ public class AgreementService {
         sides.requireAnsweringSide(projectId, agreement);
         agreement.counter(request.title().trim(), request.terms().trim(), request.amount(), CurrentUser.id());
         rounds.save(TermsRound.of(agreement, Text.trimToNull(request.note())));
+        audit.record(projectId, AuditTarget.AGREEMENT, agreement.getId(), AuditAction.COUNTERED, terms(agreement));
         return saved(agreement);
     }
 
@@ -76,6 +83,7 @@ public class AgreementService {
         Agreement agreement = agreements.getOrThrow(agreementId, projectId);
         sides.requireAnsweringSide(projectId, agreement);
         agreement.accept(CurrentUser.id());
+        audit.record(projectId, AuditTarget.AGREEMENT, agreement.getId(), AuditAction.ACCEPTED);
         return saved(agreement);
     }
 
@@ -84,6 +92,7 @@ public class AgreementService {
         Agreement agreement = agreements.getOrThrow(agreementId, projectId);
         sides.requireAnsweringSide(projectId, agreement);
         agreement.decline(CurrentUser.id(), Text.trimToNull(note));
+        audit.record(projectId, AuditTarget.AGREEMENT, agreement.getId(), AuditAction.DECLINED, note);
         return saved(agreement);
     }
 
@@ -93,6 +102,7 @@ public class AgreementService {
         Agreement agreement = agreements.getOrThrow(agreementId, projectId);
         sides.requireSendingSide(projectId, agreement);
         agreement.withdraw(CurrentUser.id(), Text.trimToNull(note));
+        audit.record(projectId, AuditTarget.AGREEMENT, agreement.getId(), AuditAction.WITHDRAWN, note);
         return saved(agreement);
     }
 
@@ -143,5 +153,11 @@ public class AgreementService {
     private AgreementResponse saved(Agreement agreement) {
         agreements.flush();
         return AgreementResponse.from(agreement);
+    }
+
+    /** "Title, amount 50000, round 2", for the audit detail. */
+    private static String terms(Agreement t) {
+        return t.getTitle() + (t.getAmount() == null ? "" : ", amount " + t.getAmount().stripTrailingZeros().toPlainString())
+                + ", round " + t.getRoundNo();
     }
 }

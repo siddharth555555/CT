@@ -84,9 +84,10 @@ abstract class ApiTestSupport {
                 .content(json));
     }
 
-    protected ResultActions lineAction(String token, long projectId, long orderId, long lineId, String action)
+    /** confirm or dispute one truck. */
+    protected ResultActions deliveryAction(String token, long projectId, long orderId, long deliveryId, String action)
             throws Exception {
-        return mvc.perform(post("/projects/{id}/orders/{oid}/lines/{lid}/" + action, projectId, orderId, lineId)
+        return mvc.perform(post("/projects/{id}/orders/{oid}/deliveries/{did}/" + action, projectId, orderId, deliveryId)
                 .header("Authorization", bearer(token)));
     }
 

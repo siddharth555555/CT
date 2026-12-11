@@ -54,6 +54,7 @@ public class AuthService {
         if (user.getName() == null && name != null) {
             user.setName(name);
         }
+        user.markLoggedIn();
         supplierService.linkOnLogin(user);
 
         Jwt token = jwtService.issue(user);

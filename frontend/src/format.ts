@@ -1,5 +1,5 @@
 /** Display helpers: Indian rupee and date formats, and plain-language names for backend codes. */
-import type { AgreementStatus, DeliveryStatus, MilestoneStatus, OrderStatus, PaymentStatus, Role, Stage, StagePhase } from './api'
+import type { AgreementStatus, AuditTarget, DeliveryStatus, MilestoneStatus, OrderStatus, PaymentStatus, Role, Stage, StagePhase } from './api'
 
 const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 })
 
@@ -89,6 +89,24 @@ export const orderStatusName: Record<OrderStatus, string> = {
 
 export const deliveryName: Record<DeliveryStatus, string> = {
   PENDING: 'Not delivered', RECORDED: 'Delivered, not checked', CONFIRMED: 'Checked', DISPUTED: 'Disputed',
+}
+
+/** Kinds of record in the history (F05). */
+export const auditTargetName: Record<AuditTarget, string> = {
+  PROJECT: 'Site', MEMBER: 'Person', SUPPLIER: 'Supplier', STAGE: 'Stage', MILESTONE: 'Payment terms',
+  AGREEMENT: 'Agreement', ORDER: 'Order', ORDER_LINE: 'Order item', DELIVERY: 'Truck', PAYMENT: 'Payment',
+  ATTACHMENT: 'File', DAILY_LOG: 'Daily log',
+}
+
+/** "BILL_SET" -> "bill set"; actions are codes from the backend, shown in plain words. */
+export function auditActionName(action: string): string {
+  return action.toLowerCase().replace(/_/g, ' ')
+}
+
+/** "11 Dec, 3:05 pm" (year added when not this year). */
+export function dayTime(iso: string): string {
+  const d = new Date(iso)
+  return `${day(iso)}, ${d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`
 }
 
 export const milestoneStatusName: Record<MilestoneStatus, string> = {

@@ -1,5 +1,9 @@
 package com.ct.dailylog;
 
+import com.ct.audit.AuditAction;
+import com.ct.audit.AuditLog;
+import com.ct.audit.AuditTarget;
+import com.ct.audit.Changes;
 import com.ct.attachment.AttachmentRepository;
 import com.ct.common.ApiException;
 import com.ct.common.Codes;
@@ -57,9 +61,11 @@ public class DailyLogService {
     private final ProjectRepository projects;
     private final ConfigService configService;
     private final AttachmentRepository attachments;
+    private final AuditLog audit;
 
     public DailyLogService(DailyLogRepository logs, ProjectRepository projects, ConfigService configService,
-                           AttachmentRepository attachments) {
+                           AttachmentRepository attachments, AuditLog audit) {
+        this.audit = audit;
         this.logs = logs;
         this.projects = projects;
         this.configService = configService;
@@ -86,8 +92,14 @@ public class DailyLogService {
         }
         DailyLog log = logs.findByProjectIdAndLogDate(projectId, date)
                 .orElseGet(() -> new DailyLog(projectId, date));
+        boolean isNew = log.getId() == null;
+        String before = isNew ? null : describe(log.getItems(), log.getNote());
         log.record(items, note);
-        return response(logs.saveAndFlush(log));
+        logs.saveAndFlush(log);
+        audit.record(projectId, AuditTarget.DAILY_LOG, log.getId(), isNew ? AuditAction.CREATED : AuditAction.UPDATED,
+                date + ": " + (isNew ? describe(items, note) : new Changes()
+                        .field("log", before, describe(log.getItems(), log.getNote())).text()));
+        return response(log);
     }
 
     /** The log for a day. @throws ApiException DAILY_LOG_NOT_FOUND if nothing was logged that day */
@@ -183,5 +195,12 @@ public class DailyLogService {
     private DailyLogResponse response(DailyLog log) {
         return DailyLogResponse.from(log, attachments.forDailyLogs(List.of(log.getId())).getOrDefault(log.getId(), List.of()),
                 isEditable(log.getLogDate()));
+    }
+
+    /** "CEMENT 5 BAG, SAND 2 CFT; note: rain after 3pm", for the audit detail. */
+    private static String describe(List<UsedItem> items, String note) {
+        String used = items.stream().map(i -> i.item() + " " + i.quantity().stripTrailingZeros().toPlainString()
+                + " " + i.unit()).collect(java.util.stream.Collectors.joining(", "));
+        return note == null ? used : used.isEmpty() ? "note: " + note : used + "; note: " + note;
     }
 }

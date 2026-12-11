@@ -1,5 +1,9 @@
 package com.ct.stage;
 
+import com.ct.audit.AuditAction;
+import com.ct.audit.AuditLog;
+import com.ct.audit.AuditTarget;
+import com.ct.audit.Changes;
 import com.ct.attachment.AttachmentRepository;
 import com.ct.common.ApiException;
 import com.ct.common.Dates;
@@ -16,6 +20,7 @@ import com.ct.stage.dto.StageResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -35,10 +40,12 @@ public class StageService {
     private final ProjectRepository projects;
     private final ProjectAccess access;
     private final AttachmentRepository attachments;
+    private final AuditLog audit;
 
     public StageService(ProjectStageRepository stages, StageTemplateRepository templates,
                         MilestoneRepository milestones, ProjectRepository projects, ProjectAccess access,
-                        AttachmentRepository attachments) {
+                        AttachmentRepository attachments, AuditLog audit) {
+        this.audit = audit;
         this.stages = stages;
         this.templates = templates;
         this.milestones = milestones;
@@ -109,7 +116,10 @@ public class StageService {
         if (role != Role.OWNER && role != stage.getRole()) {
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         }
+        StageStatus before = stage.getStatus();
         stage.changeStatus(status, Dates.today());
+        audit.record(projectId, AuditTarget.STAGE, stageId, AuditAction.STATUS_CHANGED,
+                label(stage) + ": " + before + " -> " + status);
         return saved(stage);
     }
 
@@ -126,6 +136,7 @@ public class StageService {
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         }
         stage.signOff(CurrentUser.id());
+        audit.record(projectId, AuditTarget.STAGE, stageId, AuditAction.SIGNED_OFF, label(stage));
         return saved(stage);
     }
 
@@ -137,8 +148,17 @@ public class StageService {
             throw new ApiException(ErrorCode.INVALID_DATE_RANGE);
         }
         ProjectStage stage = stages.getOrThrow(stageId, projectId);
+        LocalDate start = stage.getPlannedStart();
+        LocalDate end = stage.getPlannedEnd();
         stage.plan(request.plannedStart(), request.plannedEnd());
+        audit.record(projectId, AuditTarget.STAGE, stageId, AuditAction.PLANNED, label(stage) + ": " + new Changes()
+                .field("start", start, request.plannedStart()).field("end", end, request.plannedEnd()).text());
         return saved(stage);
+    }
+
+    /** "SLAB floor 1" or "EXCAVATION", for audit details. */
+    private static String label(ProjectStage stage) {
+        return stage.getStageCode() + (stage.getFloor() == null ? "" : " floor " + stage.getFloor());
     }
 
     /** PLANNING stages work while the project is PLANNING or ACTIVE; others only while ACTIVE. */

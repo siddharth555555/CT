@@ -21,13 +21,17 @@ public interface AttachmentRepository extends JpaRepository<Attachment, Long> {
 
     List<Attachment> findByOrderLineIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> orderLineIds);
 
+    List<Attachment> findByDeliveryIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> deliveryIds);
+
     List<Attachment> findByStageIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> stageIds);
 
     List<Attachment> findByMilestoneIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> milestoneIds);
 
     List<Attachment> findByDailyLogIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> dailyLogIds);
 
-    long countByOrderLineIdAndPurposeAndRemovedAtIsNull(Long orderLineId, AttachmentPurpose purpose);
+    long countByOrderLineIdAndRemovedAtIsNull(Long orderLineId);
+
+    long countByDeliveryIdAndRemovedAtIsNull(Long deliveryId);
 
     long countByStageIdAndRemovedAtIsNull(Long stageId);
 
@@ -43,7 +47,13 @@ public interface AttachmentRepository extends JpaRepository<Attachment, Long> {
                 .orElseThrow(() -> new ApiException(ErrorCode.ATTACHMENT_NOT_FOUND));
     }
 
-    /** Order line id -> its attachments (delivery photos and bills), oldest first. */
+    /** Delivery id -> its photos, oldest first. */
+    default Map<Long, List<AttachmentResponse>> forDeliveries(Collection<Long> deliveryIds) {
+        return deliveryIds.isEmpty() ? Map.of()
+                : group(findByDeliveryIdInAndRemovedAtIsNullOrderByIdAsc(deliveryIds), Attachment::getDeliveryId);
+    }
+
+    /** Order line id -> its bill files, oldest first. */
     default Map<Long, List<AttachmentResponse>> forOrderLines(Collection<Long> orderLineIds) {
         return orderLineIds.isEmpty() ? Map.of()
                 : group(findByOrderLineIdInAndRemovedAtIsNullOrderByIdAsc(orderLineIds), Attachment::getOrderLineId);

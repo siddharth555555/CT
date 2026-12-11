@@ -1,5 +1,8 @@
 package com.ct.payment;
 
+import com.ct.audit.AuditAction;
+import com.ct.audit.AuditLog;
+import com.ct.audit.AuditTarget;
 import com.ct.common.ApiException;
 import com.ct.common.Codes;
 import com.ct.common.Dates;
@@ -49,9 +52,12 @@ public class PaymentService {
     private final MilestoneRepository milestones;
     private final ConfigService configService;
     private final EntityManager entityManager;
+    private final AuditLog audit;
 
     public PaymentService(PaymentRepository payments, ProjectRepository projects, PurchaseOrderRepository orders,
-                          MilestoneRepository milestones, ConfigService configService, EntityManager entityManager) {
+                          MilestoneRepository milestones, ConfigService configService, EntityManager entityManager,
+                          AuditLog audit) {
+        this.audit = audit;
         this.payments = payments;
         this.projects = projects;
         this.orders = orders;
@@ -96,6 +102,10 @@ public class PaymentService {
         LocalDate paidOn = request.paidOn() != null ? request.paidOn() : Dates.today();
         Payment payment = payments.save(new Payment(project, order, milestone, request.amount(), paidOn,
                 mode, request.kind(), Text.trimToNull(request.reference()), Text.trimToNull(request.note())));
+        audit.record(projectId, AuditTarget.PAYMENT, payment.getId(), AuditAction.RECORDED,
+                request.amount().stripTrailingZeros().toPlainString() + " " + mode + " " + request.kind()
+                        + (order != null ? " for order " + order.getId() : " for milestone " + milestone.getId())
+                        + (payment.getReference() != null ? ", ref " + payment.getReference() : ""));
         payments.flush();
         return PaymentResponse.from(payment);
     }

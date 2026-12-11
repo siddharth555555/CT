@@ -22,5 +22,6 @@ public enum Permission {
     RECORD_PAYMENT,
     CONFIRM_DELIVERY,
     UPLOAD_DRAWINGS,
-    SIGN_OFF
+    SIGN_OFF,
+    VIEW_HISTORY
 }

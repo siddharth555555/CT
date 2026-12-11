@@ -33,7 +33,7 @@ export default function DailyLog({ projectId, role, me, query }: { projectId: nu
   return (
     <Page back={{ href: `#/p/${projectId}`, label: 'Overview' }} title="Daily log"
       sub={date === today ? `Today, ${day(date)}` : day(date)}
-      tabs={<ProjectTabs projectId={projectId} current="log" />}>
+      tabs={<ProjectTabs projectId={projectId} role={role} current="log" />}>
       <div className="chips-row" role="group" aria-label="Day">
         <button type="button" className="chip" aria-pressed={date === today} onClick={() => setQuery({ date: undefined })}>Today</button>
         <button type="button" className="chip" aria-pressed={date === addDays(today, -1)} onClick={() => setQuery({ date: addDays(today, -1) })}>Yesterday</button>

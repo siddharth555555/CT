@@ -6,6 +6,7 @@
  *   #/p/:id/log?date=          daily "used today" log
  *   #/p/:id/orders[/:orderId]  orders and stock          #/p/:id/money?view=agreements|terms|ledger
  *   #/p/:id/agreements/:id     one agreement             #/p/:id/terms/:id   one set of payment terms
+ *   #/p/:id/history            the site's history of changes (owner)
  * List filters live in the query after "?" (see filters.tsx).
  */
 import { useEffect, useState } from 'react'
@@ -24,6 +25,7 @@ import Money from './screens/Money'
 import AgreementDetail from './screens/AgreementDetail'
 import TermsDetail from './screens/TermsDetail'
 import SupplierHome from './screens/SupplierHome'
+import History from './screens/History'
 
 export default function App() {
   const [user, setUser] = useState<User | null>(session.user)
@@ -71,6 +73,7 @@ function Screen({ route, user, projects, error, reloadProjects }: {
   if (section === 'stages') return child ? <StageDetail {...ctx} stageId={child} /> : <Stages {...ctx} query={query} />
   if (section === 'orders') return child ? <OrderDetail {...ctx} orderId={child} /> : <Orders {...ctx} query={query} />
   if (section === 'money') return <Money {...ctx} query={query} />
+  if (section === 'history') return <History {...ctx} query={query} />
   if (section === 'agreements' && child) return <AgreementDetail {...ctx} agreementId={child} />
   if (section === 'terms' && child) return <TermsDetail {...ctx} milestoneId={child} />
   return <Overview {...ctx} onChanged={reloadProjects} />

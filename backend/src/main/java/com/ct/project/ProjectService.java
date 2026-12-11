@@ -1,5 +1,9 @@
 package com.ct.project;
 
+import com.ct.audit.AuditAction;
+import com.ct.audit.AuditLog;
+import com.ct.audit.AuditTarget;
+import com.ct.audit.Changes;
 import com.ct.common.ApiException;
 import com.ct.common.Codes;
 import com.ct.common.Dates;
@@ -22,10 +26,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
@@ -42,10 +48,11 @@ public class ProjectService {
     private final ConfigService configService;
     private final ProjectAccess access;
     private final StageService stageService;
+    private final AuditLog audit;
 
     public ProjectService(ProjectRepository projects, ProjectMemberRepository members, AppUserRepository users,
                           ProjectSupplierRepository suppliers, ConfigService configService, ProjectAccess access,
-                          StageService stageService) {
+                          StageService stageService, AuditLog audit) {
         this.projects = projects;
         this.members = members;
         this.users = users;
@@ -53,6 +60,7 @@ public class ProjectService {
         this.configService = configService;
         this.access = access;
         this.stageService = stageService;
+        this.audit = audit;
     }
 
     /** Creates a project with its details and stage plan; the creator becomes its OWNER. */
@@ -65,6 +73,7 @@ public class ProjectService {
         projects.save(project);
         members.save(new ProjectMember(project, creator, Role.OWNER));
         stageService.syncPlan(project);
+        audit.record(project.getId(), AuditTarget.PROJECT, project.getId(), AuditAction.CREATED, project.getName());
         // Write now so createdAt is filled in the response.
         projects.flush();
         return ProjectDetailResponse.from(project, Role.OWNER);
@@ -84,8 +93,15 @@ public class ProjectService {
     @Transactional
     public ProjectDetailResponse updateDetails(Long projectId, ProjectRequest request) {
         Project project = projects.getOrThrow(projectId);
+        List<Object> before = snapshot(project);
         applyDetails(project, request);
         stageService.syncPlan(project);
+        List<Object> after = snapshot(project);
+        Changes changes = new Changes();
+        for (int i = 0; i < DETAIL_FIELDS.size(); i++) {
+            changes.field(DETAIL_FIELDS.get(i), before.get(i), after.get(i));
+        }
+        audit.record(projectId, AuditTarget.PROJECT, projectId, AuditAction.UPDATED, changes.text());
         projects.flush();
         return ProjectDetailResponse.from(project, access.roleOf(projectId));
     }
@@ -140,6 +156,8 @@ public class ProjectService {
                     return existing;
                 })
                 .orElseGet(() -> members.save(new ProjectMember(project, user, request.role())));
+        audit.record(projectId, AuditTarget.MEMBER, member.getId(), AuditAction.ADDED,
+                (user.getName() != null ? user.getName() + " " : "") + phone + " as " + request.role());
 
         // Write now so createdAt/version are filled in the response.
         members.flush();
@@ -154,8 +172,19 @@ public class ProjectService {
     public ProjectDetailResponse start(Long projectId) {
         Project project = projects.getOrThrow(projectId);
         project.start(Dates.today());
+        audit.record(projectId, AuditTarget.PROJECT, projectId, AuditAction.STARTED);
         projects.flush();
         return ProjectDetailResponse.from(project, access.roleOf(projectId));
+    }
+
+    /** Names of the values in {@link #snapshot}, for the audit detail. */
+    private static final List<String> DETAIL_FIELDS = List.of("name", "type", "contract", "budget",
+            "contractValue", "floors", "status", "startDate", "targetEndDate", "details");
+
+    private static List<Object> snapshot(Project p) {
+        return Arrays.asList(p.getName(), p.getProjectType(), p.getContractType(), p.getBudget(),
+                p.getContractValue(), p.getFloors(), p.getStatus(), p.getStartDate(), p.getTargetEndDate(),
+                new TreeMap<>(p.getAttributes()));
     }
 
     /**
@@ -198,5 +227,8 @@ public class ProjectService {
             throw new ApiException(ErrorCode.LAST_OWNER);
         }
         member.remove();
+        AppUser user = member.getUser();
+        audit.record(projectId, AuditTarget.MEMBER, memberId, AuditAction.REMOVED,
+                (user.getName() != null ? user.getName() + " " : "") + user.getPhone() + " (" + member.getRole() + ")");
     }
 }

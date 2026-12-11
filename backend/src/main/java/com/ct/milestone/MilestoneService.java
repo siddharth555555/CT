@@ -1,5 +1,8 @@
 package com.ct.milestone;
 
+import com.ct.audit.AuditAction;
+import com.ct.audit.AuditLog;
+import com.ct.audit.AuditTarget;
 import com.ct.attachment.AttachmentRepository;
 import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
@@ -52,10 +55,12 @@ public class MilestoneService {
     private final TermsSides sides;
     private final PaymentService paymentService;
     private final AttachmentRepository attachments;
+    private final AuditLog audit;
 
     public MilestoneService(MilestoneRepository milestones, TermsRoundRepository rounds, ProjectRepository projects,
                             ProjectStageRepository stages, TermsSides sides, PaymentService paymentService,
-                            AttachmentRepository attachments) {
+                            AttachmentRepository attachments, AuditLog audit) {
+        this.audit = audit;
         this.milestones = milestones;
         this.rounds = rounds;
         this.projects = projects;
@@ -74,6 +79,7 @@ public class MilestoneService {
         Milestone milestone = milestones.save(new Milestone(project, stage(projectId, request.stageId()), payee,
                 request.title().trim(), request.amount(), Text.trimToNull(request.terms()), CurrentUser.id()));
         rounds.save(TermsRound.of(milestone, Text.trimToNull(request.note())));
+        audit.record(projectId, AuditTarget.MILESTONE, milestone.getId(), AuditAction.PROPOSED, terms(milestone));
         return saved(milestone);
     }
 
@@ -91,6 +97,7 @@ public class MilestoneService {
         milestone.counter(stage(projectId, request.stageId()), request.title().trim(), request.amount(),
                 Text.trimToNull(request.terms()), CurrentUser.id());
         rounds.save(TermsRound.of(milestone, Text.trimToNull(request.note())));
+        audit.record(projectId, AuditTarget.MILESTONE, milestone.getId(), AuditAction.COUNTERED, terms(milestone));
         return saved(milestone);
     }
 
@@ -100,6 +107,7 @@ public class MilestoneService {
         Milestone milestone = milestones.getOrThrow(milestoneId, projectId);
         sides.requireAnsweringSide(projectId, milestone);
         milestone.accept(CurrentUser.id());
+        audit.record(projectId, AuditTarget.MILESTONE, milestone.getId(), AuditAction.ACCEPTED);
         return saved(milestone);
     }
 
@@ -109,6 +117,7 @@ public class MilestoneService {
         Milestone milestone = milestones.getOrThrow(milestoneId, projectId);
         sides.requireAnsweringSide(projectId, milestone);
         milestone.decline(CurrentUser.id(), Text.trimToNull(note));
+        audit.record(projectId, AuditTarget.MILESTONE, milestone.getId(), AuditAction.DECLINED, note);
         return saved(milestone);
     }
 
@@ -118,6 +127,7 @@ public class MilestoneService {
         Milestone milestone = milestones.getOrThrow(milestoneId, projectId);
         sides.requireSendingSide(projectId, milestone);
         milestone.withdraw(CurrentUser.id(), Text.trimToNull(note));
+        audit.record(projectId, AuditTarget.MILESTONE, milestone.getId(), AuditAction.WITHDRAWN, note);
         return saved(milestone);
     }
 
@@ -178,6 +188,7 @@ public class MilestoneService {
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         }
         milestone.request(CurrentUser.id());
+        audit.record(projectId, AuditTarget.MILESTONE, milestone.getId(), AuditAction.REQUESTED);
         return saved(milestone);
     }
 
@@ -185,6 +196,7 @@ public class MilestoneService {
     public MilestoneResponse approve(Long projectId, Long milestoneId) {
         Milestone milestone = milestones.getOrThrow(milestoneId, projectId);
         milestone.approve(CurrentUser.id());
+        audit.record(projectId, AuditTarget.MILESTONE, milestone.getId(), AuditAction.APPROVED);
         return saved(milestone);
     }
 
@@ -192,6 +204,7 @@ public class MilestoneService {
     public MilestoneResponse reject(Long projectId, Long milestoneId, String note) {
         Milestone milestone = milestones.getOrThrow(milestoneId, projectId);
         milestone.reject(CurrentUser.id(), Text.trimToNull(note));
+        audit.record(projectId, AuditTarget.MILESTONE, milestone.getId(), AuditAction.REJECTED, note);
         return saved(milestone);
     }
 
@@ -208,5 +221,11 @@ public class MilestoneService {
     private MilestoneResponse response(Milestone milestone) {
         return MilestoneResponse.from(milestone, paymentService.forMilestone(milestone),
                 attachments.forMilestones(List.of(milestone.getId())).getOrDefault(milestone.getId(), List.of()));
+    }
+
+    /** "Title, amount 50000, round 2", for the audit detail. */
+    private static String terms(Milestone t) {
+        return t.getTitle() + (t.getAmount() == null ? "" : ", amount " + t.getAmount().stripTrailingZeros().toPlainString())
+                + ", round " + t.getRoundNo();
     }
 }

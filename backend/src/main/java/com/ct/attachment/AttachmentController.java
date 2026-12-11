@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,16 +39,27 @@ public class AttachmentController {
         this.attachmentService = attachmentService;
     }
 
-    /** Delivery photo or dealer bill on an order line; {@code purpose} is DELIVERY or BILL. */
+    /** The dealer's bill (photo or PDF) on an order line. */
     @PostMapping(path = "/orders/{orderId}/lines/{lineId}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("@access.can(#projectId, 'RECORD_DELIVERY') or @access.can(#projectId, 'RESPOND_ORDER')")
-    public AttachmentResponse addToOrderLine(@PathVariable @Positive Long projectId,
-                                             @PathVariable @Positive Long orderId,
-                                             @PathVariable @Positive Long lineId,
-                                             @RequestParam AttachmentPurpose purpose,
-                                             @RequestPart("file") MultipartFile file) {
-        return attachmentService.addToOrderLine(projectId, orderId, lineId, purpose, file);
+    public AttachmentResponse addBill(@PathVariable @Positive Long projectId,
+                                      @PathVariable @Positive Long orderId,
+                                      @PathVariable @Positive Long lineId,
+                                      @RequestPart("file") MultipartFile file) {
+        return attachmentService.addBill(projectId, orderId, lineId, file);
+    }
+
+    /** Photo of one truck arriving (truck, bags, challan). */
+    @PostMapping(path = "/orders/{orderId}/deliveries/{deliveryId}/attachments",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("@access.can(#projectId, 'RECORD_DELIVERY') or @access.can(#projectId, 'RESPOND_ORDER')")
+    public AttachmentResponse addToDelivery(@PathVariable @Positive Long projectId,
+                                            @PathVariable @Positive Long orderId,
+                                            @PathVariable @Positive Long deliveryId,
+                                            @RequestPart("file") MultipartFile file) {
+        return attachmentService.addToDelivery(projectId, orderId, deliveryId, file);
     }
 
     /** Photo of a stage's work; OWNER, the stage's role or its sign-off role. */

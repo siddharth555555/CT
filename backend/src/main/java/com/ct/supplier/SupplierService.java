@@ -1,5 +1,8 @@
 package com.ct.supplier;
 
+import com.ct.audit.AuditAction;
+import com.ct.audit.AuditLog;
+import com.ct.audit.AuditTarget;
 import com.ct.common.ApiException;
 import com.ct.common.Codes;
 import com.ct.common.ErrorCode;
@@ -31,9 +34,12 @@ public class SupplierService {
     private final ProjectRepository projects;
     private final AppUserRepository users;
     private final ConfigService configService;
+    private final AuditLog audit;
 
     public SupplierService(SupplierRepository suppliers, ProjectSupplierRepository links,
-                           ProjectRepository projects, AppUserRepository users, ConfigService configService) {
+                           ProjectRepository projects, AppUserRepository users, ConfigService configService,
+                           AuditLog audit) {
+        this.audit = audit;
         this.suppliers = suppliers;
         this.links = links;
         this.projects = projects;
@@ -67,6 +73,8 @@ public class SupplierService {
                 .orElseGet(() -> links.save(new ProjectSupplier(project, supplier)));
         link.reactivate();
         link.mergeItems(items);
+        audit.record(projectId, AuditTarget.SUPPLIER, supplier.getId(), AuditAction.ADDED,
+                (supplier.getName() != null ? supplier.getName() + " " : "") + phone + ": " + String.join(", ", items));
 
         // Write now so createdAt is filled in the response.
         links.flush();
@@ -88,6 +96,9 @@ public class SupplierService {
                 .filter(ProjectSupplier::isActive)
                 .orElseThrow(() -> new ApiException(ErrorCode.SUPPLIER_NOT_FOUND));
         link.remove();
+        Supplier supplier = link.getSupplier();
+        audit.record(projectId, AuditTarget.SUPPLIER, supplierId, AuditAction.REMOVED,
+                (supplier.getName() != null ? supplier.getName() + " " : "") + supplier.getPhone());
     }
 
     /** The logged-in user's supplier profile: their projects and all items merged. 404 if not a supplier. */
