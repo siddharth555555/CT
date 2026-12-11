@@ -8,6 +8,7 @@ import { FilterBar } from '../filters'
 import { filterKey, listQuery, type FilterSpec } from '../listing'
 import { itemName, orderStatusName, unitName, qty, rupees } from '../format'
 import { Loading, Page } from '../ui'
+import { trucksToCheck } from '../rules'
 
 /** Search and dates are sent to each site's order list; the site choice is applied here. */
 const serverSpec: FilterSpec = { search: 'Search order no. or item', dates: 'Placed', sort: true }
@@ -39,7 +40,8 @@ export default function SupplierHome({ query }: { query: URLSearchParams }) {
                 <span>
                   <strong>Order {o.id}, {site.name}</strong>
                   <span className="small muted num">{o.lines.map((l) => `${qty(l.deliveredQty)} of ${qty(l.quantity)} ${unitName(l.unit)} ${itemName(l.item).toLowerCase()}`).join(', ')}</span>
-                  {o.lines.some((l) => l.deliveryStatus === 'RECORDED') && <span className="small waiting" style={{ display: 'block' }}>Site hasn’t checked the last delivery yet</span>}
+                  {trucksToCheck(o).length > 0 && <span className="small waiting" style={{ display: 'block' }}>Site hasn’t checked {trucksToCheck(o).length === 1 ? 'a truck' : `${trucksToCheck(o).length} trucks`} yet</span>}
+                  {o.lines.some((l) => l.deliveryStatus === 'DISPUTED') && <span className="small waiting" style={{ display: 'block' }}>Site disputed a truck: open the order to fix the count</span>}
                 </span>
                 <span className="small num" style={{ textAlign: 'right' }}>
                   {o.status === 'PLACED' ? 'Needs your answer' : orderStatusName[o.status]}

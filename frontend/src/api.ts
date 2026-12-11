@@ -30,8 +30,9 @@ export interface Project {
   budget: number | null; contractValue: number | null; floors: number | null; status: ProjectStatus
   startDate: string | null; targetEndDate: string | null; attributes: Record<string, string>; createdAt: string
 }
-export interface Member { memberId: number; userId: number; phone: string; name: string | null; role: Role; addedAt: string }
-export interface ProjectSupplier { supplierId: number; phone: string; name: string | null; items: string[]; registered: boolean; addedAt: string }
+/** `joined` is false until they log in once: the owner still needs to send the invite. */
+export interface Member { memberId: number; userId: number; phone: string; name: string | null; role: Role; addedAt: string; joined: boolean }
+export interface ProjectSupplier { supplierId: number; phone: string; name: string | null; items: string[]; joined: boolean; addedAt: string }
 export interface MySupplier { supplierId: number; phone: string; name: string | null; items: string[]; projects: { id: number; name: string }[] }
 export interface Stage {
   id: number; phase: StagePhase; stageCode: string; floor: number | null; seq: number; role: Role
@@ -68,15 +69,24 @@ export interface Payment {
   id: number; orderId: number | null; milestoneId: number | null; amount: number; paidOn: string
   mode: string; kind: PaymentKind; reference: string | null; note: string | null; recordedBy: number; recordedAt: string
 }
+/** One truck unloading (F16). latitude/longitude: where the phone was when it was recorded, if shared. */
+export interface Delivery {
+  id: number; quantity: number; deliveredOn: string; status: Exclude<DeliveryStatus, 'PENDING'>
+  checkedBy: number | null; checkedAt: string | null; latitude: number | null; longitude: number | null
+  recordedBy: number | null; recordedAt: string; attachments: Attachment[]
+}
+/** deliveryStatus is worked out from the trucks; attachments are the bill's files. */
 export interface OrderLine {
   id: number; item: string; unit: string; quantity: number; rate: number | null; amount: number | null
-  deliveredQty: number; deliveredOn: string | null; deliveryStatus: DeliveryStatus
-  confirmedBy: number | null; confirmedAt: string | null; billNo: string | null; billDate: string | null
-  attachments: Attachment[]
+  deliveredQty: number; deliveredAmount: number | null; deliveredOn: string | null; deliveryStatus: DeliveryStatus
+  billNo: string | null; billDate: string | null; billAmount: number | null; billAboveDelivered: boolean
+  deliveries: Delivery[]; attachments: Attachment[]
 }
+/** billed (sum of bill amounts) is null with no bill amounts or without access to money. */
 export interface Order {
   id: number; supplierId: number; supplierName: string | null; supplierPhone: string; status: OrderStatus
-  notes: string | null; lines: OrderLine[]; money: Money | null; payments: Payment[] | null; placedBy: number; placedAt: string
+  notes: string | null; lines: OrderLine[]; money: Money | null; billed: number | null; payments: Payment[] | null
+  placedBy: number; placedAt: string
 }
 /** inStock = delivered minus used (daily log); below zero means more was logged than delivered. */
 export interface Stock { item: string; unit: string; ordered: number; delivered: number; confirmed: number; used: number; inStock: number }
@@ -87,18 +97,30 @@ export interface DailyLog {
   loggedBy: number | null; updatedBy: number | null; updatedAt: string
 }
 
-export type AlertType = 'OVERUSED' | 'DELIVERY_DISPUTED' | 'DELIVERY_UNCONFIRMED'
-/** A mismatch for the owner (F23). Order fields are set on delivery alerts only. */
+export type AlertType = 'OVERUSED' | 'DELIVERY_DISPUTED' | 'DELIVERY_UNCONFIRMED' | 'BILL_ABOVE_DELIVERED'
+/**
+ * A mismatch for the owner (F23). Order fields are set on truck and bill alerts; deliveryId on truck alerts;
+ * amount (rupees above the delivered value) on bill alerts.
+ */
 export interface Alert {
   type: AlertType; item: string; unit: string; quantity: number; orderId: number | null; lineId: number | null
-  supplierName: string | null; since: string | null
+  deliveryId: number | null; supplierName: string | null; since: string | null; amount: number | null
 }
 /** One day on site (F24). payments/paidTotal are null without VIEW_PAYMENTS. */
 export interface Summary {
   date: string; log: DailyLog | null
-  deliveries: { orderId: number; lineId: number; supplierName: string | null; item: string; unit: string; deliveredQty: number; deliveryStatus: DeliveryStatus }[]
+  /** Trucks that arrived that day. */
+  deliveries: { orderId: number; lineId: number; deliveryId: number; supplierName: string | null; item: string; unit: string; quantity: number; status: DeliveryStatus }[]
   stages: { id: number; stageCode: string; floor: number | null; status: StageStatus; started: boolean; finished: boolean }[]
   payments: Payment[] | null; paidTotal: number | null; alerts: Alert[]
+}
+
+export type AuditTarget = 'PROJECT' | 'MEMBER' | 'SUPPLIER' | 'STAGE' | 'MILESTONE' | 'AGREEMENT' | 'ORDER'
+  | 'ORDER_LINE' | 'DELIVERY' | 'PAYMENT' | 'ATTACHMENT' | 'DAILY_LOG'
+/** One entry in the project's history (F05). byName is null for changes made by the system. */
+export interface AuditEvent {
+  id: number; target: AuditTarget; targetId: number; action: string; detail: string | null
+  byUserId: number | null; byName: string | null; at: string
 }
 
 /** An error answer from the backend. `code` comes from the backend's ErrorCode enum. */
@@ -252,10 +274,16 @@ export const api = {
     request<Order>('POST', `${p(id)}/orders`, body),
   orderAction: (id: number, orderId: number, action: 'accept' | 'reject' | 'cancel') =>
     request<Order>('POST', `${p(id)}/orders/${orderId}/${action}`),
-  recordDelivery: (id: number, orderId: number, lineId: number, body: { quantity: number; deliveredOn?: string; billNo?: string }) =>
+  /** One truck; latitude/longitude both or neither. */
+  recordDelivery: (id: number, orderId: number, lineId: number, body: { quantity: number; deliveredOn?: string; latitude?: number; longitude?: number; billNo?: string; billDate?: string; billAmount?: number }) =>
     request<Order>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/delivery`, body),
-  checkDelivery: (id: number, orderId: number, lineId: number, ok: boolean) =>
-    request<Order>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/${ok ? 'confirm' : 'dispute'}`),
+  /** A recount of one truck; it goes back to the site for checking. */
+  correctDelivery: (id: number, orderId: number, deliveryId: number, quantity: number) =>
+    request<Order>('PUT', `${p(id)}/orders/${orderId}/deliveries/${deliveryId}`, { quantity }),
+  checkDelivery: (id: number, orderId: number, deliveryId: number, ok: boolean) =>
+    request<Order>('POST', `${p(id)}/orders/${orderId}/deliveries/${deliveryId}/${ok ? 'confirm' : 'dispute'}`),
+  setBill: (id: number, orderId: number, lineId: number, body: { billNo: string; billDate?: string; billAmount?: number }) =>
+    request<Order>('PUT', `${p(id)}/orders/${orderId}/lines/${lineId}/bill`, body),
   stock: (id: number) => request<Stock[]>('GET', `${p(id)}/stock`),
 
   /** The day's log, or null when nothing was logged that day. */
@@ -269,9 +297,12 @@ export const api = {
   alerts: (id: number) => request<Alert[]>('GET', `${p(id)}/alerts`),
   summary: (id: number, date?: string) => request<Summary>('GET', `${p(id)}/summary${qs({ date })}`),
 
-  /** Delivery photo or dealer bill on an order line. */
-  addLineFile: (id: number, orderId: number, lineId: number, purpose: 'DELIVERY' | 'BILL', file: Blob, name: string) =>
-    request<Attachment>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/attachments?purpose=${purpose}`, upload(file, name)),
+  /** The dealer's bill on an order line. */
+  addBillFile: (id: number, orderId: number, lineId: number, file: Blob, name: string) =>
+    request<Attachment>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/attachments`, upload(file, name)),
+  /** A photo of one truck arriving. */
+  addDeliveryFile: (id: number, orderId: number, deliveryId: number, file: Blob, name: string) =>
+    request<Attachment>('POST', `${p(id)}/orders/${orderId}/deliveries/${deliveryId}/attachments`, upload(file, name)),
   addStageFile: (id: number, stageId: number, file: Blob, name: string) =>
     request<Attachment>('POST', `${p(id)}/stages/${stageId}/attachments`, upload(file, name)),
   addMilestoneFile: (id: number, milestoneId: number, file: Blob, name: string) =>
@@ -281,6 +312,9 @@ export const api = {
   removeFile: (id: number, attachmentId: number) => request<void>('DELETE', `${p(id)}/attachments/${attachmentId}`),
   /** The file's bytes; images can't use a plain <img src> because the API needs the token. */
   file: (id: number, attachmentId: number) => send('GET', `${p(id)}/attachments/${attachmentId}/file`).then((r) => r.blob()),
+
+  /** The project's history, newest first (owner only). */
+  history: (id: number, query?: ListQuery) => request<Page<AuditEvent>>('GET', `${p(id)}/history${qs(query)}`),
 
   payments: (id: number, query?: ListQuery) => request<Page<Payment>>('GET', `${p(id)}/payments${qs(query)}`),
   recordPayment: (id: number, body: { orderId?: number; milestoneId?: number; amount: number; mode: string; kind: PaymentKind; paidOn?: string; reference?: string }) =>

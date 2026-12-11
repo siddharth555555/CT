@@ -25,7 +25,7 @@ export default function AgreementDetail({ projectId, role, me, agreementId }: { 
   return (
     <Page back={{ href: `#/p/${projectId}/money?view=agreements`, label: 'Agreements' }} title={a.title}
       sub={`Between the owner and ${party}. Proposed ${day(a.createdAt)}.`}
-      tabs={<ProjectTabs projectId={projectId} current="money" />}>
+      tabs={<ProjectTabs projectId={projectId} role={role} current="money" />}>
       <TurnLine turn={turn} closed={closed} otherSide={otherSide} round={a.roundNo} />
       <CurrentTerms amount={a.amount} terms={a.terms} />
       <AnswerPanel key={a.roundNo} turn={turn} otherSide={otherSide} amountRequired={false} after={reload}

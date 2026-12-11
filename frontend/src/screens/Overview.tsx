@@ -8,7 +8,7 @@ import { api, type Page as ApiPage, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
 import { addDays, day, deliveryName, itemName, memberRoles, modeName, milestoneStatusName, qty, roleName, rupees, stageName, todayIso, unitName } from '../format'
 import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs, StockTable } from '../ui'
-import { canLogWork, needsFor, readyOn } from '../rules'
+import { canLogWork, inviteLink, needsFor, readyOn } from '../rules'
 
 interface Ctx { projectId: number; role: Role; me: number }
 
@@ -52,7 +52,7 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
       back={{ href: '#/', label: 'Your sites' }}
       title={project.name}
       sub={`${project.projectType === 'NEW_BUILD' ? `New build, ${project.floors === 1 ? 'ground floor only' : `ground + ${(project.floors ?? 1) - 1} ${project.floors === 2 ? 'floor' : 'floors'}`}` : 'Renovation'}. ${project.startDate ? `Site work started ${day(project.startDate)}.` : 'Site work not started.'}`}
-      tabs={<ProjectTabs projectId={projectId} current="overview" />}
+      tabs={<ProjectTabs projectId={projectId} role={role} current="overview" />}
     >
       {project.status === 'PLANNING' && owner && (
         <div className="panel callout stack">
@@ -144,12 +144,33 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
       <section aria-labelledby="team">
         <h2 id="team">People on this site</h2>
         <ul className="people">
-          {members.map((m) => <li key={m.memberId}><strong style={{ fontWeight: 600 }}>{m.name ?? m.phone}</strong><br /><span className="muted">{roleName[m.role]}</span></li>)}
-          {suppliers.map((s) => <li key={`s-${s.supplierId}`}><strong style={{ fontWeight: 600 }}>{s.name ?? s.phone}</strong><br /><span className="muted">Supplier: {s.items.map(itemName).join(', ').toLowerCase()}{s.registered ? '' : ', contact only'}</span></li>)}
+          {members.map((m) => (
+            <li key={m.memberId}><strong style={{ fontWeight: 600 }}>{m.name ?? m.phone}</strong><br /><span className="muted">{roleName[m.role]}</span>
+              {!m.joined && <Invite owner={owner} phone={m.phone} name={m.name} project={project.name} as={roleName[m.role].toLowerCase()} />}
+            </li>
+          ))}
+          {suppliers.map((s) => (
+            <li key={`s-${s.supplierId}`}><strong style={{ fontWeight: 600 }}>{s.name ?? s.phone}</strong><br /><span className="muted">Supplier: {s.items.map(itemName).join(', ').toLowerCase()}</span>
+              {!s.joined && <Invite owner={owner} phone={s.phone} name={s.name} project={project.name} as="a supplier" />}
+            </li>
+          ))}
         </ul>
         {owner && <AddPeople projectId={projectId} onAdded={reload} />}
       </section>
     </Page>
+  )
+}
+
+/**
+ * "Invited, not joined yet" under someone who hasn't logged in (F02). The owner gets a button that opens
+ * WhatsApp with the invite ready to send from their own phone.
+ */
+function Invite({ owner, phone, name, project, as }: { owner: boolean; phone: string; name: string | null; project: string; as: string }) {
+  return (
+    <span className="small" style={{ display: 'block' }}>
+      <span className="waiting">Invited, not joined yet.</span>{' '}
+      {owner && <a href={inviteLink(phone, name, project, as)} target="_blank" rel="noreferrer">Send invite on WhatsApp</a>}
+    </span>
   )
 }
 
@@ -236,8 +257,8 @@ function DaySummary({ projectId }: { projectId: number }) {
           </span></li>
           <li className="item"><span><strong>Deliveries</strong>
             {data.deliveries.length === 0 ? <span className="small muted">None</span> : data.deliveries.map((d) => (
-              <a key={d.lineId} className="small num" style={{ display: 'block' }} href={`#/p/${projectId}/orders/${d.orderId}`}>
-                {d.supplierName ?? 'Supplier'}: {itemName(d.item).toLowerCase()}, {qty(d.deliveredQty)} {unitName(d.unit)} so far. {deliveryName[d.deliveryStatus]}.
+              <a key={d.deliveryId} className="small num" style={{ display: 'block' }} href={`#/p/${projectId}/orders/${d.orderId}`}>
+                {d.supplierName ?? 'Supplier'}: {itemName(d.item).toLowerCase()}, {qty(d.quantity)} {unitName(d.unit)}. {deliveryName[d.status]}.
               </a>
             ))}
           </span></li>

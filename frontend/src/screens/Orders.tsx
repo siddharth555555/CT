@@ -6,6 +6,7 @@ import { FilterBar, MoreButton } from '../filters'
 import { filterKey, listQuery, type FilterSpec } from '../listing'
 import { itemName, orderStatusName, unitName, units, qty, rupees } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs, StockTable } from '../ui'
+import { trucksToCheck } from '../rules'
 
 const statuses: OrderStatus[] = ['PLACED', 'ACCEPTED', 'PARTLY_DELIVERED', 'DELIVERED', 'REJECTED', 'CANCELLED']
 
@@ -29,7 +30,7 @@ export default function Orders({ projectId, role, query }: { projectId: number; 
 
   return (
     <Page back={{ href: `#/p/${projectId}`, label: 'Overview' }} title="Orders and stock"
-      tabs={<ProjectTabs projectId={projectId} current="orders" />}>
+      tabs={<ProjectTabs projectId={projectId} role={role} current="orders" />}>
       <section aria-labelledby="stock">
         <h2 id="stock">Stock</h2>
         <StockTable stock={stock} />
@@ -42,7 +43,7 @@ export default function Orders({ projectId, role, query }: { projectId: number; 
         {orders.length === 0 ? (list.loading ? null : <p className="muted" style={{ marginTop: 12 }}>No orders match.</p>) : (
           <ul className="list" style={{ marginTop: 12 }}>
             {orders.map((o) => {
-              const unchecked = o.lines.some((l) => l.deliveryStatus === 'RECORDED')
+              const unchecked = trucksToCheck(o).length > 0
               return (
                 <li key={o.id}>
                   <a className="item" href={`#/p/${projectId}/orders/${o.id}`} style={{ justifyContent: 'space-between' }}>

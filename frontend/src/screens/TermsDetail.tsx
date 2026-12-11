@@ -36,7 +36,7 @@ export default function TermsDetail({ projectId, role, me, milestoneId }: { proj
   return (
     <Page back={{ href: `#/p/${projectId}/money?view=terms`, label: 'Payment terms' }} title={m.title}
       sub={`To ${payee}${m.stageCode ? `, when ${stageName({ stageCode: m.stageCode, floor: m.stageFloor }).toLowerCase()} is done` : ''}.`}
-      tabs={<ProjectTabs projectId={projectId} current="money" />}>
+      tabs={<ProjectTabs projectId={projectId} role={role} current="money" />}>
       <TurnLine turn={turn} closed={closed} otherSide={otherSide} round={m.roundNo} />
       <CurrentTerms amount={m.amount} terms={m.terms}
         extra={m.stageId ? <p><a href={`#/p/${projectId}/stages/${m.stageId}`}>See the stage</a></p> : undefined} />

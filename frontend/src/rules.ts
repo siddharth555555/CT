@@ -1,5 +1,5 @@
 /** Business rules the screens share: stage readiness, whose turn it is on terms, round diffs, and the "Needs you" list. */
-import type { Agreement, Alert, Member, Milestone, Negotiated, Order, OrderLine, Role, Stage } from './api'
+import type { Agreement, Alert, Delivery, Member, Milestone, Negotiated, Order, OrderLine, Role, Stage } from './api'
 import { addDays, day, itemName, qty, roleName, rupees, stageName, todayIso, unitName } from './format'
 
 /** Day the stage may be marked done (start + wait days), or null if it has no wait. */
@@ -11,12 +11,37 @@ export function readyOn(s: Stage): string | null {
 const ORDER_FILE_ROLES: Role[] = ['OWNER', 'CONTRACTOR', 'SUPERVISOR', 'SUPPLIER']
 
 /**
- * Whether files can still be added to an order line. They lock once the order is turned down or
- * cancelled; delivery photos also lock once the site confirms the count.
+ * Whether bill files and truck photos can still be added. They lock once the order is turned down or
+ * cancelled; a truck's photos also lock once the site confirms it.
  */
-export function orderFilesOpen(role: Role, order: Order, line: OrderLine, purpose: 'DELIVERY' | 'BILL'): boolean {
+export function orderFilesOpen(role: Role, order: Order, truck?: Delivery): boolean {
   if (!ORDER_FILE_ROLES.includes(role) || order.status === 'REJECTED' || order.status === 'CANCELLED') return false
-  return purpose === 'BILL' || line.deliveryStatus !== 'CONFIRMED'
+  return truck?.status !== 'CONFIRMED'
+}
+
+/** Roles that record deliveries and bills (RECORD_DELIVERY in the backend config). */
+export function canRecordDelivery(role: Role): boolean {
+  return ORDER_FILE_ROLES.includes(role)
+}
+
+/** Roles that confirm or dispute a truck (CONFIRM_DELIVERY in the backend config). */
+export function canCheckDelivery(role: Role): boolean {
+  return role === 'OWNER' || role === 'SUPERVISOR'
+}
+
+/** Trucks the site hasn't checked yet, oldest first, with their line. */
+export function trucksToCheck(order: Order): { line: OrderLine; truck: Delivery }[] {
+  return order.lines.flatMap((line) => line.deliveries.filter((d) => d.status === 'RECORDED').map((truck) => ({ line, truck })))
+}
+
+/**
+ * A wa.me link that opens WhatsApp on this phone with an invite ready to send (F02). No WhatsApp
+ * Business account is needed: the owner sends it from their own WhatsApp.
+ */
+export function inviteLink(phone: string, name: string | null, projectName: string, as: string): string {
+  const text = `Hi${name ? ` ${name}` : ''}, I've added you to ${projectName} on CT as ${as}. `
+    + `Open ${window.location.origin} and log in with this number (${phone}) to see the site.`
+  return `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`
 }
 
 /** Roles that keep the daily "used today" log (LOG_WORK in the backend config). */
@@ -97,7 +122,7 @@ export interface Need { key: string; href: string; title: string; detail: string
 /**
  * What the signed-in person should act on in one project, built from data the screens already load:
  * deliveries to check, terms to answer, payment requests to approve, stages to sign off or close, and
- * mismatch alerts (F23). A late-delivery alert shares its key with the "check the delivery" item, so a
+ * mismatch alerts (F23). A late-truck alert shares its key with the "check the delivery" item, so a
  * person who can check it sees one entry.
  */
 export function needsFor(input: {
@@ -110,13 +135,13 @@ export function needsFor(input: {
   const needs: Need[] = []
   const today = todayIso()
 
-  if (role !== 'SUPPLIER' && role !== 'VIEWER') {
+  if (canCheckDelivery(role)) {
     for (const o of orders) {
-      for (const l of o.lines.filter((l) => l.deliveryStatus === 'RECORDED')) {
+      for (const { line: l, truck } of trucksToCheck(o)) {
         needs.push({
-          key: `line-${l.id}`, href: `#/p/${projectId}/orders/${o.id}`, waiting: true,
+          key: `truck-${truck.id}`, href: `#/p/${projectId}/orders/${o.id}`, waiting: true,
           title: `Check the ${itemName(l.item).toLowerCase()} delivery`,
-          detail: `${o.supplierName ?? o.supplierPhone} delivered${l.deliveredOn ? ` on ${day(l.deliveredOn)}` : ''}; ${qty(l.deliveredQty)} of ${qty(l.quantity)} ${unitName(l.unit)} so far. Confirm or dispute.`,
+          detail: `${o.supplierName ?? o.supplierPhone} delivered ${qty(truck.quantity)} ${unitName(l.unit)} on ${day(truck.deliveredOn)}. Confirm or dispute.`,
         })
       }
     }
@@ -169,9 +194,15 @@ export function alertNeed(projectId: number, a: Alert): Need {
     }
   }
   const from = `${a.supplierName ?? 'Supplier'}${a.since ? `, ${day(a.since)}` : ''}`
+  const href = `#/p/${projectId}/orders/${a.orderId}`
+  if (a.type === 'BILL_ABOVE_DELIVERED') {
+    return { key: `bill-${a.lineId}`, href, waiting: true,
+      title: `${itemName(a.item)} bill is ${rupees(a.amount)} too high`,
+      detail: `${from}: billed more than the ${qty(a.quantity)} ${unitName(a.unit)} delivered are worth. Check the bill or the rate.` }
+  }
   return a.type === 'DELIVERY_DISPUTED'
-    ? { key: `disp-${a.lineId}`, href: `#/p/${projectId}/orders/${a.orderId}`, waiting: true,
+    ? { key: `disp-${a.deliveryId}`, href, waiting: true,
         title: `Disputed ${itemName(a.item).toLowerCase()} delivery`, detail: `${from}: ${what}. Settle it with the supplier.` }
-    : { key: `line-${a.lineId}`, href: `#/p/${projectId}/orders/${a.orderId}`, waiting: true,
+    : { key: `truck-${a.deliveryId}`, href, waiting: true,
         title: `${itemName(a.item)} delivery not checked`, detail: `${from}: ${what}, waiting since ${day(a.since)}.` }
 }

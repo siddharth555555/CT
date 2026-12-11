@@ -40,7 +40,7 @@ export default function Stages({ projectId, role, query }: { projectId: number; 
 
   return (
     <Page back={{ href: `#/p/${projectId}`, label: 'Overview' }} title="Stages" sub={`${done} of ${data.length} done`}
-      tabs={<ProjectTabs projectId={projectId} current="stages" />}>
+      tabs={<ProjectTabs projectId={projectId} role={role} current="stages" />}>
       <FilterBar spec={spec} query={query} noun="stages" total={shown.length} />
       {shown.length === 0 && <p className="muted">No stages match.</p>}
       {phases.map((phase) => {

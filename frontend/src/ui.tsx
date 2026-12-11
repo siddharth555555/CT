@@ -1,6 +1,6 @@
 /** Shared screen pieces: page frame, project tabs, the building section drawing, the stock table and the "Needs you" list. */
 import type { ReactNode } from 'react'
-import type { Stage, Stock } from './api'
+import type { Role, Stage, Stock } from './api'
 import { daysBetween, itemName, qty, stageCodeName, stageName, todayIso, unitName } from './format'
 import type { Need } from './rules'
 
@@ -35,15 +35,17 @@ export function ErrorText({ error }: { error?: string }) {
   return error ? <p className="error" role="alert">{error}</p> : null
 }
 
-export type Tab = 'overview' | 'log' | 'stages' | 'orders' | 'money'
+export type Tab = 'overview' | 'log' | 'stages' | 'orders' | 'money' | 'history'
 
-export function ProjectTabs({ projectId, current }: { projectId: number; current: Tab }) {
+/** The project's sections. History (F05) is the owner's only (VIEW_HISTORY in the backend config). */
+export function ProjectTabs({ projectId, role, current }: { projectId: number; role: Role; current: Tab }) {
   const tabs: [Tab, string, string][] = [
     ['overview', 'Overview', `#/p/${projectId}`],
     ['log', 'Daily log', `#/p/${projectId}/log`],
     ['stages', 'Stages', `#/p/${projectId}/stages`],
     ['orders', 'Orders', `#/p/${projectId}/orders`],
     ['money', 'Money', `#/p/${projectId}/money`],
+    ...(role === 'OWNER' ? [['history', 'History', `#/p/${projectId}/history`] as [Tab, string, string]] : []),
   ]
   return (
     <nav className="tabs" aria-label="Project">

@@ -30,7 +30,7 @@ export default function StageDetail({ projectId, role, me, stageId }: { projectI
   return (
     <Page back={{ href: `#/p/${projectId}/stages`, label: 'All stages' }} title={stageName(s)}
       sub={`Done by the ${roleName[s.role].toLowerCase()}${s.signoffRole ? `, checked by the ${roleName[s.signoffRole].toLowerCase()}` : ''}.`}
-      tabs={<ProjectTabs projectId={projectId} current="stages" />}>
+      tabs={<ProjectTabs projectId={projectId} role={role} current="stages" />}>
       <section className="panel stack" aria-label="Status">
         <p style={{ fontSize: 20, fontWeight: 600 }}>
           {s.status === 'DONE' ? `Done on ${day(s.completedOn)}` : s.status === 'IN_PROGRESS' ? `In progress since ${day(s.startedOn)}` : 'Not started'}

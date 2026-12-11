@@ -1,15 +1,16 @@
 /**
- * One order, seen by the site team or by its supplier. Per line: delivered amount, bill, the
- * check (confirm or dispute), and photo proof of the delivery and the bill. The supplier accepts or turns down a new order and records deliveries;
- * the site team checks deliveries and records payments.
+ * One order, seen by the site team or by its supplier. Per line: each truck (F16) with its photos, where
+ * it was recorded and the site's check (confirm, dispute, or fix the count), then the bill (F14) with its
+ * amount and files. The supplier accepts or turns down a new order and records trucks and bills; the site
+ * team checks each truck and records payments.
  */
 import { useState, type FormEvent } from 'react'
-import { api, type Order, type OrderLine, type PaymentKind, type Role } from '../api'
+import { api, type Delivery as Truck, type Order, type OrderLine, type PaymentKind, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
 import { day, deliveryName, itemName, unitName, modeName, orderStatusName, paymentModes, paymentStatusName, qty, rupees, todayIso } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 import { Attachments } from '../attachments'
-import { orderFilesOpen } from '../rules'
+import { canCheckDelivery, canRecordDelivery, orderFilesOpen } from '../rules'
 
 export default function OrderDetail({ projectId, role, me, orderId }: { projectId: number; role: Role; me: number; orderId: number }) {
   const { data: order, error, reload } = useLoad(() => api.order(projectId, orderId), `order-${projectId}-${orderId}`)
@@ -25,7 +26,7 @@ export default function OrderDetail({ projectId, role, me, orderId }: { projectI
       back={supplier ? { href: '#/supplier', label: 'Your orders' } : { href: `#/p/${projectId}/orders`, label: 'Orders' }}
       title={`Order ${order.id}`}
       sub={`${order.supplierName ?? order.supplierPhone}. Placed ${day(order.placedAt)}. ${orderStatusName[order.status]}.`}
-      tabs={supplier ? undefined : <ProjectTabs projectId={projectId} current="orders" />}
+      tabs={supplier ? undefined : <ProjectTabs projectId={projectId} role={role} current="orders" />}
     >
       {order.status === 'PLACED' && (
         <section className="panel callout stack">
@@ -51,28 +52,16 @@ export default function OrderDetail({ projectId, role, me, orderId }: { projectI
           {order.lines.map((l) => (
             <li key={l.id} style={{ padding: '14px 0' }} className="stack">
               <div className="row"><h3>{itemName(l.item)}</h3><span className="num">{l.amount != null ? rupees(l.amount) : ''}</span></div>
-              <p className="num small">{qty(l.deliveredQty)} of {qty(l.quantity)} {unitName(l.unit)} delivered{l.rate != null ? ` at ${rupees(l.rate)} each` : ''}.
-                {l.billNo ? ` Bill ${l.billNo}${l.billDate ? `, ${day(l.billDate)}` : ''}.` : ''}</p>
-              <p className={`small ${l.deliveryStatus === 'RECORDED' || l.deliveryStatus === 'DISPUTED' ? 'waiting' : l.deliveryStatus === 'CONFIRMED' ? 'good' : 'muted'}`}>
-                {deliveryName[l.deliveryStatus]}{l.deliveredOn ? `, last on ${day(l.deliveredOn)}` : ''}
-              </p>
-              {l.deliveryStatus === 'RECORDED' && !supplier && role !== 'VIEWER' && (
-                <div className="btns">
-                  <button className="btn" type="button" disabled={action.busy} onClick={() => act(() => api.checkDelivery(projectId, order.id, l.id, true))}>Count is right</button>
-                  <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.checkDelivery(projectId, order.id, l.id, false))}>Dispute</button>
-                </div>
+              <p className="num small">{qty(l.deliveredQty)} of {qty(l.quantity)} {unitName(l.unit)} delivered{l.rate != null ? ` at ${rupees(l.rate)} each` : ''}.</p>
+              {l.deliveries.length > 0 && (
+                <ol className="trucks">
+                  {l.deliveries.map((t, i) => (
+                    <TruckRow key={t.id} n={i + 1} truck={t} line={l} order={order} projectId={projectId} role={role} me={me} onChanged={reload} />
+                  ))}
+                </ol>
               )}
-              {l.deliveredQty > 0 && <>
-                <Attachments projectId={projectId} me={me} title="Delivery photos" after={reload}
-                  files={l.attachments.filter((a) => a.purpose === 'DELIVERY')}
-                  open={orderFilesOpen(role, order, l, 'DELIVERY')} hint="Truck, bags or challan, as it arrived."
-                  add={(file, name) => api.addLineFile(projectId, order.id, l.id, 'DELIVERY', file, name)} />
-                <Attachments projectId={projectId} me={me} title="Bill" after={reload}
-                  files={l.attachments.filter((a) => a.purpose === 'BILL')}
-                  open={orderFilesOpen(role, order, l, 'BILL')} hint="Photo or PDF of the dealer’s bill."
-                  add={(file, name) => api.addLineFile(projectId, order.id, l.id, 'BILL', file, name)} />
-              </>}
-              {open && role !== 'VIEWER' && l.deliveredQty < l.quantity && <Delivery projectId={projectId} order={order} line={l} onSaved={reload} />}
+              {open && canRecordDelivery(role) && l.deliveredQty < l.quantity && <RecordTruck projectId={projectId} order={order} line={l} onSaved={reload} />}
+              {l.deliveredQty > 0 && <Bill projectId={projectId} order={order} line={l} role={role} me={me} onSaved={reload} />}
             </li>
           ))}
         </ul>
@@ -83,6 +72,7 @@ export default function OrderDetail({ projectId, role, me, orderId }: { projectI
           <h2 id="money">Money</h2>
           <dl className="figures num">
             <div><dt>Order total</dt><dd>{rupees(order.money.total) || 'No rates'}</dd></div>
+            <div><dt>Billed</dt><dd>{rupees(order.billed) || 'No bill yet'}</dd></div>
             <div><dt>Paid</dt><dd>{rupees(order.money.paid)}</dd></div>
             <div><dt>Balance</dt><dd>{rupees(order.money.balance)}</dd></div>
             <div><dt>Status</dt><dd style={{ fontSize: 18 }}>{paymentStatusName[order.money.status]}</dd></div>
@@ -103,31 +93,159 @@ export default function OrderDetail({ projectId, role, me, orderId }: { projectI
   )
 }
 
-/** Records a truck unloading for one line, with the bill if it came with one. */
-function Delivery({ projectId, order, line, onSaved }: { projectId: number; order: Order; line: OrderLine; onSaved: () => void }) {
+/**
+ * One truck: how much, when, where it was recorded, its photos and the site's check. The site confirms or
+ * disputes it; whoever records deliveries can fix the count until it is confirmed.
+ */
+function TruckRow({ n, truck, line, order, projectId, role, me, onChanged }: {
+  n: number; truck: Truck; line: OrderLine; order: Order; projectId: number; role: Role; me: number; onChanged: () => void
+}) {
+  const action = useAction()
+  const act = (fn: () => Promise<unknown>) => void action.run(fn, onChanged)
+  const tone = truck.status === 'CONFIRMED' ? 'good' : 'waiting'
+  return (
+    <li className="stack">
+      <p className="small num">
+        <strong>Truck {n}:</strong> {qty(truck.quantity)} {unitName(line.unit)} on {day(truck.deliveredOn)}.{' '}
+        <span className={tone}>{deliveryName[truck.status]}.</span>{' '}
+        {truck.latitude != null && truck.longitude != null
+          ? <a href={`https://www.google.com/maps?q=${truck.latitude},${truck.longitude}`} target="_blank" rel="noreferrer">See where</a>
+          : <span className="muted">No location.</span>}
+      </p>
+      {truck.status === 'RECORDED' && canCheckDelivery(role) && (
+        <div className="btns">
+          <button className="btn" type="button" disabled={action.busy} onClick={() => act(() => api.checkDelivery(projectId, order.id, truck.id, true))}>Count is right</button>
+          <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.checkDelivery(projectId, order.id, truck.id, false))}>Dispute</button>
+        </div>
+      )}
+      <ErrorText error={action.error} />
+      <Attachments projectId={projectId} me={me} title="Photos" after={onChanged}
+        files={truck.attachments} open={orderFilesOpen(role, order, truck)} hint="Truck, bags or challan, as it arrived."
+        add={(file, name) => api.addDeliveryFile(projectId, order.id, truck.id, file, name)} />
+      {truck.status !== 'CONFIRMED' && canRecordDelivery(role) && order.status !== 'CANCELLED' && order.status !== 'REJECTED' && (
+        <FixCount projectId={projectId} order={order} line={line} truck={truck} onSaved={onChanged} />
+      )}
+    </li>
+  )
+}
+
+/** A recount of one truck, e.g. to settle a dispute. The site checks it again; the history keeps both numbers. */
+function FixCount({ projectId, order, line, truck, onSaved }: { projectId: number; order: Order; line: OrderLine; truck: Truck; onSaved: () => void }) {
+  const [quantity, setQuantity] = useState(String(truck.quantity))
+  const action = useAction()
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    void action.run(() => api.correctDelivery(projectId, order.id, truck.id, Number(quantity)), onSaved)
+  }
+  return (
+    <details>
+      <summary>Fix the count</summary>
+      <form className="form" onSubmit={submit}>
+        <label>Right quantity ({unitName(line.unit)})<input type="number" min={0} step="any" required value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>
+        <button className="btn" type="submit" disabled={action.busy}>Save count</button>
+        <ErrorText error={action.error} />
+      </form>
+    </details>
+  )
+}
+
+/** The phone's position, or undefined if it isn't shared within a few seconds (saving never waits on it). */
+function here(): Promise<{ latitude: number; longitude: number } | undefined> {
+  if (!('geolocation' in navigator)) return Promise.resolve(undefined)
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ latitude: Number(p.coords.latitude.toFixed(6)), longitude: Number(p.coords.longitude.toFixed(6)) }),
+      () => resolve(undefined),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 })
+  })
+}
+
+/** Records one truck unloading, with where the phone is (if allowed) and the bill if it came with one. */
+function RecordTruck({ projectId, order, line, onSaved }: { projectId: number; order: Order; line: OrderLine; onSaved: () => void }) {
   const [quantity, setQuantity] = useState(String(line.quantity - line.deliveredQty))
   const [on, setOn] = useState(todayIso())
+  const [withPlace, setWithPlace] = useState(true)
   const [billNo, setBillNo] = useState('')
+  const [billAmount, setBillAmount] = useState('')
   const action = useAction()
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    void action.run(() => api.recordDelivery(projectId, order.id, line.id, { quantity: Number(quantity), deliveredOn: on, billNo: billNo.trim() || undefined }), onSaved)
+    void action.run(async () => {
+      const place = withPlace ? await here() : undefined
+      await api.recordDelivery(projectId, order.id, line.id, {
+        quantity: Number(quantity), deliveredOn: on, ...place,
+        billNo: billNo.trim() || undefined, billAmount: billNo.trim() && billAmount ? Number(billAmount) : undefined,
+      })
+    }, onSaved)
   }
 
   return (
     <details>
-      <summary>Record a delivery</summary>
+      <summary>Record a truck</summary>
       <form className="form" onSubmit={submit}>
         <div className="pair">
           <label>Quantity ({unitName(line.unit)})<input type="number" min={0} step="any" required value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>
           <label>Date<input type="date" required max={todayIso()} value={on} onChange={(e) => setOn(e.target.value)} /></label>
         </div>
-        <label>Bill number<span className="hint">Optional</span><input maxLength={60} value={billNo} onChange={(e) => setBillNo(e.target.value)} /></label>
-        <button className="btn" type="submit" disabled={action.busy}>Save delivery</button>
+        <label className="check"><input type="checkbox" checked={withPlace} onChange={(e) => setWithPlace(e.target.checked)} /> Add where I am now<span className="hint">Proof the truck reached the site. Your phone may ask first.</span></label>
+        <div className="pair">
+          <label>Bill number<span className="hint">Optional</span><input maxLength={60} value={billNo} onChange={(e) => setBillNo(e.target.value)} /></label>
+          <label>Bill amount (₹)<span className="hint">With GST</span><input type="number" min={0} step="any" disabled={!billNo.trim()} value={billAmount} onChange={(e) => setBillAmount(e.target.value)} /></label>
+        </div>
+        <button className="btn" type="submit" disabled={action.busy}>{action.busy ? 'Saving…' : 'Save truck'}</button>
         <ErrorText error={action.error} />
       </form>
     </details>
+  )
+}
+
+/**
+ * The dealer's bill for a line (F14): number, date and amount, a warning when it asks for more than what
+ * was delivered is worth, and the bill's photo or PDF.
+ */
+function Bill({ projectId, order, line, role, me, onSaved }: { projectId: number; order: Order; line: OrderLine; role: Role; me: number; onSaved: () => void }) {
+  const [billNo, setBillNo] = useState(line.billNo ?? '')
+  const [billDate, setBillDate] = useState(line.billDate ?? '')
+  const [billAmount, setBillAmount] = useState(line.billAmount != null ? String(line.billAmount) : '')
+  const action = useAction()
+  const editable = canRecordDelivery(role) && order.status !== 'CANCELLED' && order.status !== 'REJECTED'
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    void action.run(() => api.setBill(projectId, order.id, line.id, {
+      billNo: billNo.trim(), billDate: billDate || undefined, billAmount: billAmount ? Number(billAmount) : undefined,
+    }), onSaved)
+  }
+
+  return (
+    <div className="stack">
+      <p className="small num">
+        {line.billNo
+          ? <>Bill {line.billNo}{line.billDate ? `, ${day(line.billDate)}` : ''}{line.billAmount != null ? `, ${rupees(line.billAmount)}` : ', amount not entered'}.</>
+          : <span className="muted">No bill details yet.</span>}
+      </p>
+      {line.billAboveDelivered && line.billAmount != null && line.deliveredAmount != null && (
+        <p className="small waiting">Bill is {rupees(line.billAmount - line.deliveredAmount)} more than the {rupees(line.deliveredAmount)} delivered so far.</p>
+      )}
+      <Attachments projectId={projectId} me={me} title="Bill" after={onSaved}
+        files={line.attachments} open={orderFilesOpen(role, order)} hint="Photo or PDF of the dealer’s bill."
+        add={(file, name) => api.addBillFile(projectId, order.id, line.id, file, name)} />
+      {editable && (
+        <details>
+          <summary>{line.billNo ? 'Change bill details' : 'Add bill details'}</summary>
+          <form className="form" onSubmit={submit}>
+            <div className="pair">
+              <label>Bill number<input maxLength={60} required value={billNo} onChange={(e) => setBillNo(e.target.value)} /></label>
+              <label>Date<input type="date" max={todayIso()} value={billDate} onChange={(e) => setBillDate(e.target.value)} /></label>
+            </div>
+            <label>Amount (₹)<span className="hint">Total on the bill, with GST</span><input type="number" min={0} step="any" value={billAmount} onChange={(e) => setBillAmount(e.target.value)} /></label>
+            <button className="btn" type="submit" disabled={action.busy}>Save bill</button>
+            <ErrorText error={action.error} />
+          </form>
+        </details>
+      )}
+    </div>
   )
 }
 
