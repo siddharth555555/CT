@@ -38,10 +38,10 @@ class HistoryAndInviteIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.items[1].action").value("UPDATED"))
                 .andExpect(jsonPath("$.items[1].detail").value("name Dutta house -> Dutta villa; budget - -> 5000000"))
                 .andExpect(jsonPath("$.items[1].byUserId").isNumber())
-                .andExpect(jsonPath("$.items[1].byName").value("+919020000001"))
+                .andExpect(jsonPath("$.items[1].byName").value("User 0001"))
                 .andExpect(jsonPath("$.items[1].at").isNotEmpty())
                 .andExpect(jsonPath("$.items[2].action").value("ADDED"))
-                .andExpect(jsonPath("$.items[2].detail").value("+919020000002 as CONTRACTOR"))
+                .andExpect(jsonPath("$.items[2].detail").value("User 0002 +919020000002 as CONTRACTOR"))
                 .andExpect(jsonPath("$.items[3].action").value("CREATED"));
 
         // Filters: kind of record, one record, search, oldest first, paging

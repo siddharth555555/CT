@@ -54,20 +54,33 @@ then starts the app on real Postgres, checks `/health` and a login, lints and bu
 (`.mvn/jvm.config`), test JVM 512 MB and `spring-boot:run` app 512 MB (`pom.xml`). Stop Postgres with
 `docker compose down` (add `-v` to also wipe its data).
 
-### Auth (phone + code by SMS)
+### Auth (sign up or log in with phone + code by SMS)
+
+Sign up and log in are separate. Log in needs only the number and code; sign up also takes a name.
 
 ```bash
-# Step 1: text a code (dummy provider: nothing is sent, the code is 123456)
-curl -X POST localhost:8080/auth/otp/send -H 'Content-Type: application/json' -d '{"phone":"9876543210"}'
+# Step 1: text a code (dummy provider: nothing is sent, the code is 123456).
+# purpose LOGIN needs an account (else 404 ACCOUNT_NOT_FOUND); SIGNUP needs a number that hasn't joined
+# (else 409 ACCOUNT_EXISTS). Either refusal sends no SMS.
+curl -X POST localhost:8080/auth/otp/send -H 'Content-Type: application/json' \
+  -d '{"phone":"9876543210","purpose":"SIGNUP"}'
 # -> {"codeLength":6,"resendInSeconds":60,"expiresInMinutes":10}
 
-# Step 2: log in with the code
+# Step 2a: new number: sign up with a name
+curl -X POST localhost:8080/auth/signup -H 'Content-Type: application/json' \
+  -d '{"name":"Siddharth","phone":"9876543210","otp":"123456"}'
+# Step 2b: existing number (purpose LOGIN in step 1): log in
 curl -X POST localhost:8080/auth/login -H 'Content-Type: application/json' \
-  -d '{"phone":"9876543210","otp":"123456","name":"Siddharth"}'
+  -d '{"phone":"9876543210","otp":"123456"}'
 # -> {"token":"...","expiresAt":"...","user":{...}}
 
 curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
+curl -X PUT localhost:8080/me -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name":"Siddharth"}'
 ```
+
+Someone invited by phone (added to a site, never logged in) already has an account: they can log in, or sign up
+to set their own name (it replaces the inviter's). If they log in with no name, the app asks for one (`PUT /me`).
+The send step tells whether a number has an account; the per-IP send limit caps how many numbers anyone can probe.
 
 Code limits (all in app_config, `otp.*`): one send per phone every `otp.resend-seconds` (60, else
 `OTP_RESEND_TOO_SOON`); `otp.max-sends-per-hour` per phone (5), `otp.max-sends-per-ip-hour` per IP (20) and
@@ -77,8 +90,8 @@ for `otp.expiry-minutes` (10, else `OTP_EXPIRED`), with `otp.max-attempts` wrong
 
 | Endpoint | Who |
 | --- | --- |
-| `GET /health`, `POST /auth/otp/send`, `POST /auth/login` | Public |
-| `POST /auth/logout-all`, `GET /me` | Any logged-in user |
+| `GET /health`, `POST /auth/otp/send`, `POST /auth/signup`, `POST /auth/login` | Public |
+| `POST /auth/logout-all`, `GET /me`, `PUT /me` (own name) | Any logged-in user |
 | `POST /projects`, `GET /projects` | Any logged-in user. The creator becomes OWNER, or with `myRole: CONTRACTOR` the contractor and site lead (`siteLead`), with the owner invited by `ownerPhone` if given |
 | `GET /projects/{id}` | Members with `VIEW_PROJECT`: full details + attributes |
 | `PUT /projects/{id}` | Members with `EDIT_PROJECT` (OWNER, site lead): replaces all details |
@@ -244,7 +257,7 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, login code limits (`otp.*`, see Auth), token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V17`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `document.categories` (vault categories), `document.max-mb` (1 to 50, default 25), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
+Roles, permissions, the dummy OTP, login code limits (`otp.*`, see Auth), token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V18`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `document.categories` (vault categories), `document.max-mb` (1 to 50, default 25), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
 `alerts.unconfirmed-days` (1 to 30, default 2), `rbac.lead` (extra permissions of a site lead). Stage plans are in the `stage_template` table.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
@@ -295,6 +308,7 @@ The layout is one app: phone screens below 1024 px, sidebar + dashboard above.
 
 | Route | Screen | Backend calls |
 | --- | --- | --- |
+| (no login) | Log in (number, then SMS code) or Sign up (name, number, code), with a switch between them; an unknown number on Log in offers "Sign up with this number" and a joined number on Sign up offers "Log in"; an invited person with no name is asked for one once | `POST /auth/otp/send`, `/auth/login`, `/auth/signup`, `PUT /me` |
 | `#/` | Your sites; record a new site | `GET/POST /projects` |
 | `#/p/:id` | Overview: building section by floor, "Needs you" with alerts, "Today on site" (any day), money, people with "Invited, not joined yet" and a WhatsApp invite button for the owner (desktop adds stock, payment terms, recent payments); contractors get a "Log material used today" button | project, stages, milestones, orders, members, suppliers, stock, payments, alerts, summary |
 | `#/p/:id/log?date=` | Daily log: one number box per item on site with what's left, "something else", note, site photos; past days | daily-logs, stock, suppliers, attachments |

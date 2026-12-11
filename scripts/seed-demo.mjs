@@ -40,9 +40,17 @@ async function confirmTruck(who, truckPath) {
   return call(who, 'POST', `${truckPath}/confirm`)
 }
 
+/** Signs the person up, or logs them in if the number has already joined (a re-run). */
 async function login(p) {
-  await call(null, 'POST', '/auth/otp/send', { phone: p.phone })
-  const r = await call(null, 'POST', '/auth/login', { phone: p.phone, otp: OTP, name: p.name })
+  let r
+  try {
+    await call(null, 'POST', '/auth/otp/send', { phone: p.phone, purpose: 'SIGNUP' })
+    r = await call(null, 'POST', '/auth/signup', { name: p.name, phone: p.phone, otp: OTP })
+  } catch (e) {
+    if (!String(e.message).includes('ACCOUNT_EXISTS')) throw e
+    await call(null, 'POST', '/auth/otp/send', { phone: p.phone, purpose: 'LOGIN' })
+    r = await call(null, 'POST', '/auth/login', { phone: p.phone, otp: OTP })
+  }
   p.token = r.token
   p.id = r.user.id
 }

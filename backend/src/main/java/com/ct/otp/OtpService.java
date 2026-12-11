@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.function.Consumer;
 
 /**
  * Sends login codes through the active {@link OtpProvider} and checks them, with every limit from
@@ -39,12 +40,15 @@ public class OtpService {
     /**
      * Texts a new login code to the phone. Any earlier code for it stops working.
      *
+     * @param beforeSend runs once every limit has passed and just before the SMS is sent, with the
+     *                   normalised phone; throw from it to send nothing (e.g. no account for a login).
+     *                   It runs after the limits so a refused number still counts toward the IP limit.
      * @throws ApiException OTP_RESEND_TOO_SOON inside the resend wait; OTP_LIMIT_REACHED past an hourly
      *                      limit (phone, app-wide or IP) or when the provider refuses for volume;
      *                      OTP_SEND_FAILED if the provider can't be reached
      */
     @Transactional
-    public OtpSentResponse send(String rawPhone, String clientIp) {
+    public OtpSentResponse send(String rawPhone, String clientIp, Consumer<String> beforeSend) {
         String phone = PhoneNumbers.normalize(rawPhone);
         Instant now = Instant.now();
         OtpChallenge challenge = challenges.findByPhone(phone).orElseGet(() -> new OtpChallenge(phone));
@@ -59,6 +63,7 @@ public class OtpService {
             throw new ApiException(ErrorCode.OTP_LIMIT_REACHED);
         }
 
+        beforeSend.accept(phone);
         int length = config.otpLength();
         int expiryMinutes = config.otpExpiryMinutes();
         String reference = provider.send(phone, length);

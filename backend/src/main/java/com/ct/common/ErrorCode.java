@@ -39,6 +39,7 @@ public enum ErrorCode {
     INVALID_OTP(HttpStatus.UNAUTHORIZED, "Invalid OTP"),
     OTP_EXPIRED(HttpStatus.UNAUTHORIZED, "No valid code for this number; send a new one"),
     USER_NOT_FOUND(HttpStatus.UNAUTHORIZED, "This account no longer exists"),
+    ACCOUNT_NOT_FOUND(HttpStatus.NOT_FOUND, "No account for this number; sign up instead"),
 
     // 403 Forbidden
     ACCESS_DENIED(HttpStatus.FORBIDDEN, "You don't have permission to do this"),
@@ -63,6 +64,7 @@ public enum ErrorCode {
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Content type not supported; send application/json"),
 
     // 409 Conflict
+    ACCOUNT_EXISTS(HttpStatus.CONFLICT, "This number already has an account; log in instead"),
     ALREADY_MEMBER(HttpStatus.CONFLICT, "This person is already a member of the project"),
     LAST_OWNER(HttpStatus.CONFLICT, "A project must keep at least one owner"),
     PROJECT_ALREADY_STARTED(HttpStatus.CONFLICT, "This project has already started"),

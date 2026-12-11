@@ -36,11 +36,19 @@ abstract class ApiTestSupport {
     @Autowired
     protected JdbcTemplate jdbc;
 
-    /** Sends a code and logs in with the dummy OTP; returns the token. */
+    /**
+     * Sends a code and logs in with the dummy OTP; returns the token. A number with no account yet (or only
+     * invited) signs up instead, named "User" plus its last four digits.
+     */
     protected String login(String phone) throws Exception {
-        sendOtp(phone).andExpect(status().isOk());
-        String body = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .content(loginJson(phone, DUMMY_OTP, null)))
+        String digits = phone.replaceAll("[^0-9]", "");
+        String normalized = "+91" + digits.substring(digits.length() - 10);
+        boolean joined = !jdbc.queryForList("SELECT 1 FROM app_user WHERE phone = ? AND first_login_at IS NOT NULL",
+                normalized).isEmpty();
+        String name = joined ? null : "User " + digits.substring(digits.length() - 4);
+        sendOtp(phone, joined ? "LOGIN" : "SIGNUP").andExpect(status().isOk());
+        String body = mvc.perform(post(joined ? "/auth/login" : "/auth/signup").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson(phone, DUMMY_OTP, name)))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         clearOtp(phone);
@@ -51,15 +59,15 @@ abstract class ApiTestSupport {
      * POST /auth/otp/send from an IP of the phone's own, after clearing the phone's earlier sends, so tests
      * that log the same phone in again don't hit the resend wait or the per-IP and app-wide limits.
      */
-    protected ResultActions sendOtp(String phone) throws Exception {
+    protected ResultActions sendOtp(String phone, String purpose) throws Exception {
         clearOtp(phone);
-        return sendOtpRaw(phone, ipFor(phone));
+        return sendOtpRaw(phone, purpose, ipFor(phone));
     }
 
     /** POST /auth/otp/send with no clean-up, for tests of the limits themselves. */
-    protected ResultActions sendOtpRaw(String phone, String ip) throws Exception {
+    protected ResultActions sendOtpRaw(String phone, String purpose, String ip) throws Exception {
         return mvc.perform(post("/auth/otp/send").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"phone\":\"" + phone + "\"}")
+                .content("{\"phone\":\"" + phone + "\",\"purpose\":\"" + purpose + "\"}")
                 .with(request -> {
                     request.setRemoteAddr(ip);
                     return request;

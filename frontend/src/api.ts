@@ -244,6 +244,7 @@ function qs(query: ListQuery = {}): string {
   return text ? `?${text}` : ''
 }
 
+export type CodePurpose = 'LOGIN' | 'SIGNUP'
 export interface OtpSent { codeLength: number; resendInSeconds: number; expiresInMinutes: number }
 export type TermsAction = 'accept' | 'decline' | 'withdraw'
 export interface DeliveryBody { quantity: number; deliveredOn?: string; latitude?: number; longitude?: number; billNo?: string; billDate?: string; billAmount?: number }
@@ -252,10 +253,16 @@ export interface AgreementBody { partyUserId?: number; title: string; terms: str
 
 /** Every backend endpoint the app uses, grouped by feature. */
 export const api = {
-  /** Texts a login code to the phone (step one of login). */
-  sendOtp: (phone: string) => request<OtpSent>('POST', '/auth/otp/send', { phone }),
-  login: (phone: string, otp: string, name?: string) =>
-    request<LoginResponse>('POST', '/auth/login', { phone, otp, name: name || undefined }),
+  /**
+   * Texts a code to the phone (step one of log in or sign up). The backend checks the number first:
+   * ACCOUNT_NOT_FOUND for LOGIN, ACCOUNT_EXISTS for SIGNUP, and then sends nothing.
+   */
+  sendOtp: (phone: string, purpose: CodePurpose) => request<OtpSent>('POST', '/auth/otp/send', { phone, purpose }),
+  login: (phone: string, otp: string) => request<LoginResponse>('POST', '/auth/login', { phone, otp }),
+  signup: (name: string, phone: string, otp: string) =>
+    request<LoginResponse>('POST', '/auth/signup', { name, phone, otp }),
+  /** Sets the logged-in person's own name. */
+  updateMe: (name: string) => request<User>('PUT', '/me', { name }),
 
   projects: () => request<ProjectSummary[]>('GET', '/projects'),
   project: (id: number) => request<Project>('GET', p(id)),
