@@ -23,6 +23,12 @@ mvn verify                                             # build and test (uses in
 
 Environment variables: `APP_JWT_SECRET` (required, 32+ chars), `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE` (default 5).
 
+**Attachment storage** (photos and PDFs). Default `APP_STORAGE_TYPE=local`: files go to `APP_STORAGE_DIR`
+(default `./data/files`, git-ignored). For hosting, `APP_STORAGE_TYPE=s3` with any S3-compatible bucket:
+`APP_S3_BUCKET` (required), `APP_S3_ENDPOINT` (empty for AWS; set for Cloudflare R2, MinIO, Railway buckets),
+`APP_S3_REGION` (default `us-east-1`; `auto` for R2), `APP_S3_ACCESS_KEY` / `APP_S3_SECRET_KEY` (empty = AWS default
+credentials), `APP_S3_PATH_STYLE=true` for MinIO. The bucket stays private: files are only served through the API.
+
 **One command to check everything locally:** `./backend/local-check.sh`. It starts Postgres, runs all tests,
 then starts the app on real Postgres, checks `/health` and a login, lints and builds the frontend, and stops everything
 (Postgres included) at the end.
@@ -73,6 +79,11 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `POST .../orders/{id}/lines/{lineId}/confirm` / `dispute` | `CONFIRM_DELIVERY` (OWNER, SUPERVISOR) |
 | `GET /projects/{id}/stock` | `VIEW_PROJECT`: ordered / delivered / confirmed per item |
 | `POST /projects/{id}/payments` / `GET` | `RECORD_PAYMENT` / `VIEW_PAYMENTS` (OWNER) |
+| `POST .../orders/{id}/lines/{lineId}/attachments?purpose=DELIVERY\|BILL` | `RECORD_DELIVERY` or `RESPOND_ORDER`; a supplier only on their own orders |
+| `POST .../stages/{stageId}/attachments` | `UPDATE_STAGE` or `SIGN_OFF`, and the caller must be OWNER, the stage's role or its sign-off role |
+| `POST .../milestones/{id}/attachments` | `REQUEST_MILESTONE`, payee only (proof for the payment request) |
+| `GET /projects/{id}/attachments/{aid}/file` | Whoever can see the item: `VIEW_ORDERS` (own orders for a supplier) or `VIEW_PROJECT` |
+| `DELETE /projects/{id}/attachments/{aid}` | The uploader only, while the item is open |
 
 Non-members get `404` for a project; members without the permission get `403`.
 
@@ -87,6 +98,13 @@ round); the sender may withdraw until it's answered. Every round is kept in `ter
 `orderId`, `milestoneId`; milestones `status`, `payeeUserId`, `waiting`; agreements `status`, `partyUserId`, `waiting`
 (`status` and `kind` take several values, comma-separated). Example:
 `GET /projects/1/orders?q=cement&status=PLACED,ACCEPTED&from=2026-12-01&to=2026-12-31&sort=oldest`.
+
+**Attachments** (photo proof). Uploads are multipart with one `file` part and return the attachment
+(`id, purpose, fileName, contentType, sizeBytes, uploadedBy, uploadedAt`). Order lines, stages and milestones list
+theirs in an `attachments` field. The type is read from the file's bytes (JPEG, PNG, WebP, PDF); size and count limits
+are in config. Files lock (`ATTACHMENT_LOCKED`) once the item is settled: delivery photos when the count is confirmed,
+any order file when the order is rejected or cancelled, stage photos when the stage is DONE, payment proof unless the
+milestone is AGREED, REQUESTED or REJECTED. Removing hides the row; the file is kept.
 
 **Suppliers** (dealer / agent / dalal) are not members. They're shared across projects by phone, can be just a contact,
 and are linked to a user when someone logs in with that phone. On projects they're linked to they get the
@@ -126,11 +144,12 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 - `purchase_order`: project, supplier, status, notes
 - `order_line`: item, unit, quantity, rate, delivered_qty, delivered_on, delivery_status, confirmed by/at, bill_no, bill_date
 - `payment`: project, order OR milestone, amount, paid_on, mode, kind (ADVANCE/PART/FINAL), reference, note
+- `attachment`: project, purpose (DELIVERY/BILL/SIGN_OFF/PAYMENT_REQUEST), exactly one of order_line / stage / milestone (matching the purpose), file_name, content_type, size_bytes, storage_key, removed_at
 - `app_config`: config_key, config_value, description
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V8`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`. Stage plans are in the `stage_template` table.
+Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V9`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10). Stage plans are in the `stage_template` table.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
 - Every row is validated at startup; the app won't start if any are wrong.
@@ -153,6 +172,7 @@ Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_
 | `agreement` | Agreements (contracts) |
 | `order` | Orders, lines (delivery + bill tracking), stock |
 | `payment` | Payment ledger and paid/balance summaries |
+| `attachment` | Photos and PDFs on order lines, stages and milestones; `FileStorage` (local folder or S3) |
 
 ## Frontend
 
@@ -177,17 +197,18 @@ The layout is one app: phone screens below 1024 px, sidebar + dashboard above.
 | --- | --- | --- |
 | `#/` | Your sites; record a new site | `GET/POST /projects` |
 | `#/p/:id` | Overview: building section by floor, "Needs you", money, people (desktop adds stock, payment terms, recent payments) | project, stages, milestones, orders, members, suppliers, stock, payments |
-| `#/p/:id/stages[/:stageId]` | Stage plan; one stage with its gates (sign-off, wait days), start / sign off / mark done | `GET/PUT /stages`, `POST /sign-off` |
-| `#/p/:id/orders[/:orderId]` | Stock and orders; place an order; per line record delivery, confirm or dispute; record a payment | orders, stock, payments |
+| `#/p/:id/stages[/:stageId]` | Stage plan; one stage with its gates (sign-off, wait days), start / sign off / mark done, photos for the check | `GET/PUT /stages`, `POST /sign-off`, attachments |
+| `#/p/:id/orders[/:orderId]` | Stock and orders; place an order; per line record delivery, confirm or dispute, delivery photos and bill; record a payment | orders, stock, payments, attachments |
 | `#/p/:id/money?view=` | Agreements, payment terms and the ledger, each with search, filters, dates and "Show more" | agreements, milestones, payments |
-| `#/p/:id/agreements/:aid`, `#/p/:id/terms/:mid` | Current terms, whose turn, accept / suggest changes / decline / withdraw, every round with changed lines highlighted; payment terms add ask, approve, pay | agreements or milestones, rounds |
+| `#/p/:id/agreements/:aid`, `#/p/:id/terms/:mid` | Current terms, whose turn, accept / suggest changes / decline / withdraw, every round with changed lines highlighted; payment terms add proof of work, ask, approve, pay | agreements or milestones, rounds |
 | `#/supplier` | Supplier's own orders across sites; accept or turn down; record deliveries | `GET /me/supplier`, orders |
 
 Code layout (`frontend/src`): `api.ts` (all endpoints and types, one error type carrying the backend `code`),
 `format.ts` (₹ and date formats, names for codes), `rules.ts` (stage readiness, whose turn on terms, round diffs,
 "Needs you"), `hooks.ts` (route + URL query, load, paged load, action), `filters.tsx` + `listing.ts` (the one filter
 bar: search, chips, dropdowns, date presets, sort; state kept in the URL), `terms.tsx` (round history, answer panel),
-`ui.tsx` (page frame, tabs, building section), `screens/` (one file per screen).
+`ui.tsx` (page frame, tabs, building section), `attachments.tsx` (photo strip, full view, camera and file
+upload; photos shrink to 1600 px JPEG in the browser before upload), `screens/` (one file per screen).
 Long lists (orders, payments, terms, agreements) are filtered on the server; the stage plan (about 25 rows) in the browser.
 Buttons follow the backend rules, but the backend still decides; its error message is shown next to the button.
 
@@ -197,5 +218,6 @@ GitHub Actions builds and tests both apps on every push to `main` and on pull re
 
 ## Status
 
-Backend: login, projects, suppliers, stage plan with gates, agreed payment terms, orders with deliveries and bills, payments.
+Backend: login, projects, suppliers, stage plan with gates, agreed payment terms, orders with deliveries and bills, payments,
+photo and PDF attachments (local or S3 storage).
 Frontend: every built backend feature has a screen (phone + desktop). Features get added step by step.

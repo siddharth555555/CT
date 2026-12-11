@@ -1,5 +1,6 @@
 package com.ct.milestone;
 
+import com.ct.attachment.AttachmentRepository;
 import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
 import com.ct.common.ListParams;
@@ -50,15 +51,18 @@ public class MilestoneService {
     private final ProjectStageRepository stages;
     private final TermsSides sides;
     private final PaymentService paymentService;
+    private final AttachmentRepository attachments;
 
     public MilestoneService(MilestoneRepository milestones, TermsRoundRepository rounds, ProjectRepository projects,
-                            ProjectStageRepository stages, TermsSides sides, PaymentService paymentService) {
+                            ProjectStageRepository stages, TermsSides sides, PaymentService paymentService,
+                            AttachmentRepository attachments) {
         this.milestones = milestones;
         this.rounds = rounds;
         this.projects = projects;
         this.stages = stages;
         this.sides = sides;
         this.paymentService = paymentService;
+        this.attachments = attachments;
     }
 
     /** Owner or the payee proposes new terms (round 1). */
@@ -146,15 +150,16 @@ public class MilestoneService {
         };
         Page<Milestone> page = milestones.findAll(spec, params.pageable("createdAt", "id"));
         Map<Long, BigDecimal> paid = paymentService.paidByMilestone(projectId);
+        var files = attachments.forMilestones(page.getContent().stream().map(Milestone::getId).toList());
         return PageResponse.of(page, m -> MilestoneResponse.from(m,
-                paymentService.forMilestone(m, paid.getOrDefault(m.getId(), BigDecimal.ZERO))));
+                paymentService.forMilestone(m, paid.getOrDefault(m.getId(), BigDecimal.ZERO)),
+                files.getOrDefault(m.getId(), List.of())));
     }
 
     /** One milestone with what's been paid against it. */
     @Transactional(readOnly = true)
     public MilestoneResponse get(Long projectId, Long milestoneId) {
-        Milestone milestone = milestones.getOrThrow(milestoneId, projectId);
-        return MilestoneResponse.from(milestone, paymentService.forMilestone(milestone));
+        return response(milestones.getOrThrow(milestoneId, projectId));
     }
 
     /** Every round of one milestone, first to last. */
@@ -197,6 +202,11 @@ public class MilestoneService {
     /** Writes now so ids and timestamps are current in the response. */
     private MilestoneResponse saved(Milestone milestone) {
         milestones.flush();
-        return MilestoneResponse.from(milestone, paymentService.forMilestone(milestone));
+        return response(milestone);
+    }
+
+    private MilestoneResponse response(Milestone milestone) {
+        return MilestoneResponse.from(milestone, paymentService.forMilestone(milestone),
+                attachments.forMilestones(List.of(milestone.getId())).getOrDefault(milestone.getId(), List.of()));
     }
 }

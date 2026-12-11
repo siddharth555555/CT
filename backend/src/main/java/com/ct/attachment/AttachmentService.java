@@ -1,0 +1,278 @@
+package com.ct.attachment;
+
+import com.ct.attachment.dto.AttachmentResponse;
+import com.ct.common.ApiException;
+import com.ct.common.ErrorCode;
+import com.ct.config.ConfigService;
+import com.ct.milestone.Milestone;
+import com.ct.milestone.MilestoneRepository;
+import com.ct.milestone.MilestoneStatus;
+import com.ct.order.DeliveryStatus;
+import com.ct.order.OrderLine;
+import com.ct.order.OrderService;
+import com.ct.order.OrderStatus;
+import com.ct.order.PurchaseOrder;
+import com.ct.rbac.Permission;
+import com.ct.rbac.ProjectAccess;
+import com.ct.rbac.Role;
+import com.ct.security.CurrentUser;
+import com.ct.stage.ProjectStage;
+import com.ct.stage.ProjectStageRepository;
+import com.ct.stage.StageStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.EnumSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Photos and PDFs as proof (roadmap F19): on a delivery or bill (order line), a stage's work, or a
+ * milestone payment request.
+ *
+ * <p>Rules:
+ * <ul>
+ *   <li>Who adds: order lines follow order visibility (a supplier only on their own orders); a stage
+ *       takes files from the OWNER, the stage's own role or its sign-off role; a milestone only from
+ *       its payee. Everyone else gets ACCESS_DENIED.</li>
+ *   <li>The type is read from the file's bytes (JPEG, PNG, WebP, PDF, as allowed by
+ *       {@code attachment.types}); the name and the browser's content type are not trusted.</li>
+ *   <li>Size and count limits come from {@code attachment.max-mb} and {@code attachment.max-per-item}.</li>
+ *   <li>Files lock (ATTACHMENT_LOCKED) once the item is settled: a confirmed delivery, a cancelled or
+ *       rejected order, a DONE stage, an approved (or never agreed) milestone.</li>
+ *   <li>Only the uploader removes a file, under the same lock. Removal hides the row; the file stays.</li>
+ * </ul>
+ */
+@Service
+public class AttachmentService {
+
+    /** Storage key extension per type; covers {@link ConfigService#KNOWN_FILE_TYPES} (tested). */
+    static final Map<String, String> EXTENSIONS = Map.of(
+            "image/jpeg", ".jpg", "image/png", ".png", "image/webp", ".webp", "application/pdf", ".pdf");
+    private static final Set<OrderStatus> CLOSED_ORDERS = EnumSet.of(OrderStatus.REJECTED, OrderStatus.CANCELLED);
+    private static final Set<MilestoneStatus> REQUESTABLE =
+            EnumSet.of(MilestoneStatus.AGREED, MilestoneStatus.REQUESTED, MilestoneStatus.REJECTED);
+    private static final int MAX_NAME = 200;
+
+    private final AttachmentRepository attachments;
+    private final FileStorage storage;
+    private final ConfigService configService;
+    private final OrderService orderService;
+    private final ProjectStageRepository stages;
+    private final MilestoneRepository milestones;
+    private final ProjectAccess access;
+
+    public AttachmentService(AttachmentRepository attachments, FileStorage storage, ConfigService configService,
+                             OrderService orderService, ProjectStageRepository stages,
+                             MilestoneRepository milestones, ProjectAccess access) {
+        this.attachments = attachments;
+        this.storage = storage;
+        this.configService = configService;
+        this.orderService = orderService;
+        this.stages = stages;
+        this.milestones = milestones;
+        this.access = access;
+    }
+
+    /**
+     * Attaches a delivery photo or bill to an order line.
+     *
+     * @throws ApiException INVALID_ATTACHMENT_PURPOSE unless DELIVERY or BILL; ORDER_NOT_FOUND for another
+     *                      supplier's order; ATTACHMENT_LOCKED once the order is closed or the delivery confirmed
+     */
+    @Transactional
+    public AttachmentResponse addToOrderLine(Long projectId, Long orderId, Long lineId, AttachmentPurpose purpose,
+                                             MultipartFile file) {
+        if (purpose != AttachmentPurpose.DELIVERY && purpose != AttachmentPurpose.BILL) {
+            throw new ApiException(ErrorCode.INVALID_ATTACHMENT_PURPOSE);
+        }
+        PurchaseOrder order = orderService.visibleOrder(projectId, orderId);
+        requireOpen(order, order.line(lineId), purpose);
+        requireRoom(attachments.countByOrderLineIdAndPurposeAndRemovedAtIsNull(lineId, purpose));
+        return store(projectId, purpose, lineId, file);
+    }
+
+    /**
+     * Attaches a photo of a stage's work, e.g. reinforcement for the engineer before a pour.
+     *
+     * @throws ApiException ACCESS_DENIED unless OWNER, the stage's role or its sign-off role;
+     *                      ATTACHMENT_LOCKED once the stage is DONE
+     */
+    @Transactional
+    public AttachmentResponse addToStage(Long projectId, Long stageId, MultipartFile file) {
+        ProjectStage stage = stages.getOrThrow(stageId, projectId);
+        Role role = access.roleOf(projectId);
+        if (role != Role.OWNER && role != stage.getRole() && role != stage.getSignoffRole()) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED);
+        }
+        requireOpen(stage);
+        requireRoom(attachments.countByStageIdAndRemovedAtIsNull(stageId));
+        return store(projectId, AttachmentPurpose.SIGN_OFF, stageId, file);
+    }
+
+    /**
+     * Attaches proof of work to a milestone payment request.
+     *
+     * @throws ApiException ACCESS_DENIED unless the payee; ATTACHMENT_LOCKED unless the milestone is
+     *                      AGREED, REQUESTED or REJECTED
+     */
+    @Transactional
+    public AttachmentResponse addToMilestone(Long projectId, Long milestoneId, MultipartFile file) {
+        Milestone milestone = milestones.getOrThrow(milestoneId, projectId);
+        if (!milestone.getPayee().getId().equals(CurrentUser.id())) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED);
+        }
+        requireOpen(milestone);
+        requireRoom(attachments.countByMilestoneIdAndRemovedAtIsNull(milestoneId));
+        return store(projectId, AttachmentPurpose.PAYMENT_REQUEST, milestoneId, file);
+    }
+
+    /**
+     * Opens a file for download, if the caller may see the item it's on: orders need VIEW_ORDERS (and a
+     * supplier only their own), stages and milestones VIEW_PROJECT.
+     *
+     * @throws ApiException ATTACHMENT_NOT_FOUND if missing, removed or in another project
+     */
+    @Transactional(readOnly = true)
+    public Download open(Long projectId, Long attachmentId) {
+        Attachment attachment = visible(projectId, attachmentId);
+        return new Download(attachment, storage.open(attachment.getStorageKey()));
+    }
+
+    /**
+     * Removes a file. Only its uploader may, and only while the item is still open (same lock as adding).
+     *
+     * @throws ApiException ACCESS_DENIED if not the uploader; ATTACHMENT_LOCKED once the item is settled
+     */
+    @Transactional
+    public void remove(Long projectId, Long attachmentId) {
+        Attachment attachment = visible(projectId, attachmentId);
+        if (!CurrentUser.id().equals(attachment.getCreatedBy())) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED);
+        }
+        switch (attachment.getPurpose()) {
+            case DELIVERY, BILL -> {
+                PurchaseOrder order = orderService.visibleOrderOfLine(projectId, attachment.getOrderLineId());
+                requireOpen(order, order.line(attachment.getOrderLineId()), attachment.getPurpose());
+            }
+            case SIGN_OFF -> requireOpen(stages.getOrThrow(attachment.getStageId(), projectId));
+            case PAYMENT_REQUEST -> requireOpen(milestones.getOrThrow(attachment.getMilestoneId(), projectId));
+        }
+        attachment.remove();
+        attachments.flush();
+    }
+
+    private Attachment visible(Long projectId, Long attachmentId) {
+        Attachment attachment = attachments.getOrThrow(attachmentId, projectId);
+        if (attachment.getOrderLineId() != null) {
+            if (!access.has(projectId, Permission.VIEW_ORDERS)) {
+                throw new ApiException(ErrorCode.ACCESS_DENIED);
+            }
+            orderService.visibleOrderOfLine(projectId, attachment.getOrderLineId());
+        } else if (!access.has(projectId, Permission.VIEW_PROJECT)) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED);
+        }
+        return attachment;
+    }
+
+    private static void requireOpen(PurchaseOrder order, OrderLine line, AttachmentPurpose purpose) {
+        boolean confirmed = purpose == AttachmentPurpose.DELIVERY
+                && line.getDeliveryStatus() == DeliveryStatus.CONFIRMED;
+        if (CLOSED_ORDERS.contains(order.getStatus()) || confirmed) {
+            throw new ApiException(ErrorCode.ATTACHMENT_LOCKED);
+        }
+    }
+
+    private static void requireOpen(ProjectStage stage) {
+        if (stage.getStatus() == StageStatus.DONE) {
+            throw new ApiException(ErrorCode.ATTACHMENT_LOCKED);
+        }
+    }
+
+    private static void requireOpen(Milestone milestone) {
+        if (!REQUESTABLE.contains(milestone.getStatus())) {
+            throw new ApiException(ErrorCode.ATTACHMENT_LOCKED);
+        }
+    }
+
+    private void requireRoom(long current) {
+        if (current >= configService.attachmentMaxPerItem()) {
+            throw new ApiException(ErrorCode.TOO_MANY_ATTACHMENTS);
+        }
+    }
+
+    /** Checks the file, writes it to storage, then records it. */
+    private AttachmentResponse store(Long projectId, AttachmentPurpose purpose, Long targetId, MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new ApiException(ErrorCode.FILE_REQUIRED);
+        }
+        if (file.getSize() > configService.attachmentMaxBytes()) {
+            throw new ApiException(ErrorCode.FILE_TOO_LARGE);
+        }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not read the upload", e);
+        }
+        String type = typeOf(bytes);
+        if (type == null || !configService.attachmentTypes().contains(type)) {
+            throw new ApiException(ErrorCode.INVALID_FILE_TYPE);
+        }
+        String key = "projects/" + projectId + "/" + UUID.randomUUID() + EXTENSIONS.get(type);
+        storage.put(key, bytes, type);
+        Attachment saved = attachments.saveAndFlush(new Attachment(projectId, purpose, targetId,
+                cleanName(file.getOriginalFilename(), type), type, bytes.length, key));
+        return AttachmentResponse.from(saved);
+    }
+
+    /** The file type from its first bytes, or null if it's none we know. */
+    static String typeOf(byte[] b) {
+        if (startsWith(b, 0, 0xFF, 0xD8, 0xFF)) {
+            return "image/jpeg";
+        }
+        if (startsWith(b, 0, 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A)) {
+            return "image/png";
+        }
+        if (startsWith(b, 0, 'R', 'I', 'F', 'F') && startsWith(b, 8, 'W', 'E', 'B', 'P')) {
+            return "image/webp";
+        }
+        if (startsWith(b, 0, '%', 'P', 'D', 'F', '-')) {
+            return "application/pdf";
+        }
+        return null;
+    }
+
+    private static boolean startsWith(byte[] bytes, int offset, int... expected) {
+        if (bytes.length < offset + expected.length) {
+            return false;
+        }
+        for (int i = 0; i < expected.length; i++) {
+            if ((bytes[offset + i] & 0xFF) != expected[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The name as shown to people: no folders or control characters, at most 200 characters. */
+    static String cleanName(String original, String type) {
+        String name = original == null ? "" : original;
+        name = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
+        name = name.codePoints().filter(c -> !Character.isISOControl(c))
+                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString().trim();
+        if (name.isEmpty()) {
+            name = "file" + EXTENSIONS.get(type);
+        }
+        return name.length() > MAX_NAME ? name.substring(0, MAX_NAME) : name;
+    }
+
+    /** A file to send back: its record and an open stream the caller must close. */
+    public record Download(Attachment attachment, InputStream content) {
+    }
+}

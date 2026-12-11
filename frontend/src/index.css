@@ -218,3 +218,28 @@ textarea {
   font: 400 16px/1.5 'Anek Latin', system-ui, sans-serif; color: var(--graphite); resize: vertical;
 }
 textarea:focus-visible, .chip:focus-visible, .link-button:focus-visible, .segments a:focus-visible { outline: 3px solid var(--chalk); outline-offset: 2px; }
+
+/* ---------- attachments (photo proof) ---------- */
+.files { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.files-title { margin: 0; font-size: 15px; font-weight: 600; }
+.thumbs { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.thumb {
+  width: 100%; aspect-ratio: 1; padding: 0; overflow: hidden; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--empty); border: 1px solid var(--slab); border-radius: 8px; font: inherit; color: inherit;
+}
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb .pdf { display: flex; flex-direction: column; gap: 2px; padding: 6px; text-align: center; overflow: hidden; word-break: break-word; }
+.file-btn { position: relative; display: flex; align-items: center; justify-content: center; text-align: center; }
+/* The real file input stays in the page for keyboard and screen readers, just invisible. */
+.file-btn input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.file-btn:focus-within { outline: 3px solid var(--chalk); outline-offset: 2px; }
+.file-btn.busy { opacity: .55; }
+.viewer {
+  width: min(960px, 100vw - 24px); max-height: calc(100vh - 24px); padding: 16px; border: 0; border-radius: 12px;
+  background: var(--surface); color: var(--graphite);
+}
+.viewer::backdrop { background: rgba(20, 22, 24, .8); }
+.viewer > * + * { margin-top: 12px; }
+.viewer img { display: block; max-width: 100%; max-height: 75vh; margin-left: auto; margin-right: auto; border-radius: 6px; }
+.viewer .btn { display: inline-flex; align-items: center; text-decoration: none; }

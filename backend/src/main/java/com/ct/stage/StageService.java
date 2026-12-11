@@ -1,5 +1,6 @@
 package com.ct.stage;
 
+import com.ct.attachment.AttachmentRepository;
 import com.ct.common.ApiException;
 import com.ct.common.Dates;
 import com.ct.common.ErrorCode;
@@ -33,14 +34,17 @@ public class StageService {
     private final MilestoneRepository milestones;
     private final ProjectRepository projects;
     private final ProjectAccess access;
+    private final AttachmentRepository attachments;
 
     public StageService(ProjectStageRepository stages, StageTemplateRepository templates,
-                        MilestoneRepository milestones, ProjectRepository projects, ProjectAccess access) {
+                        MilestoneRepository milestones, ProjectRepository projects, ProjectAccess access,
+                        AttachmentRepository attachments) {
         this.stages = stages;
         this.templates = templates;
         this.milestones = milestones;
         this.projects = projects;
         this.access = access;
+        this.attachments = attachments;
     }
 
     /**
@@ -87,7 +91,9 @@ public class StageService {
     /** The plan in order. */
     @Transactional(readOnly = true)
     public List<StageResponse> list(Long projectId) {
-        return stages.findByProjectIdOrderBySeqAsc(projectId).stream().map(StageResponse::from).toList();
+        List<ProjectStage> plan = stages.findByProjectIdOrderBySeqAsc(projectId);
+        var files = attachments.forStages(plan.stream().map(ProjectStage::getId).toList());
+        return plan.stream().map(s -> StageResponse.from(s, files.getOrDefault(s.getId(), List.of()))).toList();
     }
 
     /**
@@ -177,7 +183,8 @@ public class StageService {
 
     private StageResponse saved(ProjectStage stage) {
         stages.flush();
-        return StageResponse.from(stage);
+        return StageResponse.from(stage,
+                attachments.forStages(List.of(stage.getId())).getOrDefault(stage.getId(), List.of()));
     }
 
     private static String key(String code, Integer floor) {

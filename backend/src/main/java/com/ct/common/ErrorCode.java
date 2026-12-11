@@ -24,6 +24,9 @@ public enum ErrorCode {
     INVALID_PAYMENT_TARGET(HttpStatus.BAD_REQUEST, "Give exactly one of orderId or milestoneId"),
     FLOORS_REQUIRED(HttpStatus.BAD_REQUEST, "floors is required for a NEW_BUILD project"),
     INVALID_PAYEE(HttpStatus.BAD_REQUEST, "The other party must be an active member of the project other than an owner"),
+    FILE_REQUIRED(HttpStatus.BAD_REQUEST, "Choose a file to attach"),
+    INVALID_FILE_TYPE(HttpStatus.BAD_REQUEST, "Only photos (JPEG, PNG, WebP) and PDFs can be attached"),
+    INVALID_ATTACHMENT_PURPOSE(HttpStatus.BAD_REQUEST, "purpose must be DELIVERY or BILL here"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
     // 401 Unauthorized
@@ -45,9 +48,11 @@ public enum ErrorCode {
     AGREEMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Agreement not found"),
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "Order not found"),
     ORDER_LINE_NOT_FOUND(HttpStatus.NOT_FOUND, "Order line not found"),
+    ATTACHMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Attachment not found"),
 
-    // 405 / 415
+    // 405 / 413 / 415
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "This HTTP method is not supported here"),
+    FILE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "This file is too large to attach"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Content type not supported; send application/json"),
 
     // 409 Conflict
@@ -69,6 +74,9 @@ public enum ErrorCode {
     INVALID_DELIVERY_STATE(HttpStatus.CONFLICT, "This delivery can't do that in its current state"),
     DELIVERY_EXCEEDS_ORDER(HttpStatus.CONFLICT, "Delivered quantity can't be more than ordered"),
     OVERPAYMENT(HttpStatus.CONFLICT, "Payment is more than the balance due"),
+    ATTACHMENT_LOCKED(HttpStatus.CONFLICT,
+            "Files can't be added or removed here any more (confirmed, done, approved or closed)"),
+    TOO_MANY_ATTACHMENTS(HttpStatus.CONFLICT, "This item already has the most files allowed"),
     DATA_CONFLICT(HttpStatus.CONFLICT, "This conflicts with existing data"),
     CONCURRENT_UPDATE(HttpStatus.CONFLICT, "This was changed by someone else; reload and try again"),
 

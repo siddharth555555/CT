@@ -25,3 +25,6 @@ target/
 ### Local config and secrets ###
 .env
 application-local.properties
+
+### Uploaded attachments (local storage) ###
+data/

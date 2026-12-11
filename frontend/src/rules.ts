@@ -1,10 +1,32 @@
 /** Business rules the screens share: stage readiness, whose turn it is on terms, round diffs, and the "Needs you" list. */
-import type { Agreement, Member, Milestone, Negotiated, Order, Role, Stage } from './api'
+import type { Agreement, Member, Milestone, Negotiated, Order, OrderLine, Role, Stage } from './api'
 import { addDays, day, itemName, qty, roleName, rupees, stageName, todayIso, unitName } from './format'
 
 /** Day the stage may be marked done (start + wait days), or null if it has no wait. */
 export function readyOn(s: Stage): string | null {
   return s.waitDays > 0 && s.startedOn ? addDays(s.startedOn, s.waitDays) : null
+}
+
+/** Roles that may add delivery photos and bills (RECORD_DELIVERY or RESPOND_ORDER in the backend config). */
+const ORDER_FILE_ROLES: Role[] = ['OWNER', 'CONTRACTOR', 'SUPERVISOR', 'SUPPLIER']
+
+/**
+ * Whether files can still be added to an order line. They lock once the order is turned down or
+ * cancelled; delivery photos also lock once the site confirms the count.
+ */
+export function orderFilesOpen(role: Role, order: Order, line: OrderLine, purpose: 'DELIVERY' | 'BILL'): boolean {
+  if (!ORDER_FILE_ROLES.includes(role) || order.status === 'REJECTED' || order.status === 'CANCELLED') return false
+  return purpose === 'BILL' || line.deliveryStatus !== 'CONFIRMED'
+}
+
+/** Stage photos: the owner, the stage's own role or its checker, until the stage is done. */
+export function stageFilesOpen(role: Role, s: Stage): boolean {
+  return s.status !== 'DONE' && (role === 'OWNER' || role === s.role || role === s.signoffRole)
+}
+
+/** Proof of work: only the payee, from agreement until the owner approves the payment. */
+export function proofOpen(m: Milestone, me: number): boolean {
+  return m.payeeUserId === me && (m.status === 'AGREED' || m.status === 'REQUESTED' || m.status === 'REJECTED')
 }
 
 /** Where a negotiation stands for the signed-in person. */

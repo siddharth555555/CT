@@ -34,6 +34,15 @@ public class ConfigService {
     static final String PROJECT_ATTRIBUTES = "project.attributes";
     static final String SUPPLY_UNITS = "supply.units";
     static final String PAYMENT_MODES = "payment.modes";
+    static final String ATTACHMENT_TYPES = "attachment.types";
+    static final String ATTACHMENT_MAX_MB = "attachment.max-mb";
+    static final String ATTACHMENT_MAX_PER_ITEM = "attachment.max-per-item";
+
+    /** File types the app can recognise from their bytes; attachment.types must be a subset. */
+    public static final Set<String> KNOWN_FILE_TYPES =
+            Set.of("image/jpeg", "image/png", "image/webp", "application/pdf");
+    /** Hard ceiling for attachment.max-mb; matches spring.servlet.multipart.max-file-size. */
+    static final int ATTACHMENT_MB_CEILING = 50;
 
     /** Config rows that hold a list of codes, e.g. CEMENT or SOCIETY_NAME. */
     private static final List<String> CODE_LISTS =
@@ -126,6 +135,21 @@ public class ConfigService {
         return Set.copyOf(splitList(required(PROJECT_ATTRIBUTES)));
     }
 
+    /** Content types that can be attached, e.g. image/jpeg. */
+    public Set<String> attachmentTypes() {
+        return Set.copyOf(splitList(required(ATTACHMENT_TYPES)));
+    }
+
+    /** Largest attachment in bytes. */
+    public long attachmentMaxBytes() {
+        return intIn(ATTACHMENT_MAX_MB, required(ATTACHMENT_MAX_MB), 1, ATTACHMENT_MB_CEILING) * 1024L * 1024L;
+    }
+
+    /** Most live attachments one item (delivery, bill, stage, payment request) may have. */
+    public int attachmentMaxPerItem() {
+        return intIn(ATTACHMENT_MAX_PER_ITEM, required(ATTACHMENT_MAX_PER_ITEM), 1, 100);
+    }
+
     /**
      * Checks a full set of config rows and returns every problem found (empty if valid).
      */
@@ -164,6 +188,18 @@ public class ConfigService {
             }
         }
 
+        List<String> types = splitList(rows.get(ATTACHMENT_TYPES));
+        if (types.isEmpty()) {
+            errors.add(ATTACHMENT_TYPES + " is missing or empty");
+        }
+        for (String type : types) {
+            if (!KNOWN_FILE_TYPES.contains(type)) {
+                errors.add(ATTACHMENT_TYPES + " entry '" + type + "' must be one of " + KNOWN_FILE_TYPES);
+            }
+        }
+        checkInt(rows, ATTACHMENT_MAX_MB, 1, ATTACHMENT_MB_CEILING, errors);
+        checkInt(rows, ATTACHMENT_MAX_PER_ITEM, 1, 100, errors);
+
         for (Map.Entry<String, String> row : rows.entrySet()) {
             if (!row.getKey().startsWith(ROLE_PREFIX)) {
                 continue;
@@ -184,6 +220,28 @@ public class ConfigService {
             }
         }
         return errors;
+    }
+
+    private static void checkInt(Map<String, String> rows, String key, int min, int max, List<String> errors) {
+        try {
+            intIn(key, rows.get(key), min, max);
+        } catch (IllegalStateException e) {
+            errors.add(e.getMessage());
+        }
+    }
+
+    /** Parses a whole number in [min, max], or throws IllegalStateException naming the key. */
+    private static int intIn(String key, String raw, int min, int max) {
+        String problem = key + " must be a whole number from " + min + " to " + max + ", got '" + raw + "'";
+        try {
+            int value = Integer.parseInt(raw == null ? "" : raw.trim());
+            if (value < min || value > max) {
+                throw new IllegalStateException(problem);
+            }
+            return value;
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException(problem);
+        }
     }
 
     private String required(String key) {

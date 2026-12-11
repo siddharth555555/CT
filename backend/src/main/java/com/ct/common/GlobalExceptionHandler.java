@@ -24,6 +24,8 @@ import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -172,6 +174,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         }
         if (ex instanceof TypeMismatchException) {
             return ErrorCode.VALIDATION_FAILED;
+        }
+        if (ex instanceof MaxUploadSizeExceededException) {
+            return ErrorCode.FILE_TOO_LARGE;
+        }
+        if (ex instanceof MissingServletRequestPartException) {
+            return ErrorCode.FILE_REQUIRED;
         }
         return statusCode.is4xxClientError() ? ErrorCode.BAD_REQUEST : ErrorCode.INTERNAL_ERROR;
     }
