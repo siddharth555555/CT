@@ -4,9 +4,11 @@ import com.ct.common.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
+import java.time.Instant;
 
 /**
  * A person, identified by phone number. Their role on each project lives in {@code project_member}.
+ * Someone added by phone exists before they ever log in; until then they are "invited", not joined.
  */
 @Entity
 @Table(name = "app_user")
@@ -21,6 +23,10 @@ public class AppUser extends BaseEntity {
     /** Bumped on "logout everywhere"; tokens carrying an older value are rejected. */
     @Column(name = "token_version", nullable = false)
     private int tokenVersion;
+
+    /** When they first logged in; null while they are only invited (added by someone, never logged in). */
+    @Column(name = "first_login_at")
+    private Instant firstLoginAt;
 
     protected AppUser() {
         // for JPA
@@ -45,6 +51,22 @@ public class AppUser extends BaseEntity {
 
     public int getTokenVersion() {
         return tokenVersion;
+    }
+
+    /** Whether they have logged in at least once. */
+    public boolean hasJoined() {
+        return firstLoginAt != null;
+    }
+
+    public Instant getFirstLoginAt() {
+        return firstLoginAt;
+    }
+
+    /** Called on each login; only the first one is kept. */
+    public void markLoggedIn() {
+        if (firstLoginAt == null) {
+            firstLoginAt = Instant.now();
+        }
     }
 
     /** Invalidates every token issued to this user so far. */

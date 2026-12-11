@@ -30,6 +30,9 @@ public class Attachment extends BaseEntity {
     @Column(name = "order_line_id", updatable = false)
     private Long orderLineId;
 
+    @Column(name = "delivery_id", updatable = false)
+    private Long deliveryId;
+
     @Column(name = "stage_id", updatable = false)
     private Long stageId;
 
@@ -64,7 +67,8 @@ public class Attachment extends BaseEntity {
         this.projectId = projectId;
         this.purpose = purpose;
         switch (purpose) {
-            case DELIVERY, BILL -> this.orderLineId = targetId;
+            case DELIVERY -> this.deliveryId = targetId;
+            case BILL -> this.orderLineId = targetId;
             case SIGN_OFF -> this.stageId = targetId;
             case PAYMENT_REQUEST -> this.milestoneId = targetId;
             case DAILY_LOG -> this.dailyLogId = targetId;
@@ -94,6 +98,10 @@ public class Attachment extends BaseEntity {
 
     public Long getOrderLineId() {
         return orderLineId;
+    }
+
+    public Long getDeliveryId() {
+        return deliveryId;
     }
 
     public Long getStageId() {

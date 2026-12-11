@@ -80,22 +80,25 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.payments", hasSize(1)));
 
         // Part delivery with the bill; can't go past the ordered quantity
-        deliver(supplier, projectId, orderId, cementLine,
+        long truck = idAt(deliver(supplier, projectId, orderId, cementLine,
                 "{\"quantity\":60,\"deliveredOn\":\"2027-03-01\",\"billNo\":\"B-101\",\"billDate\":\"2027-03-01\"}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PARTLY_DELIVERED"))
                 .andExpect(jsonPath("$.lines[0].deliveredQty").value(60))
                 .andExpect(jsonPath("$.lines[0].deliveryStatus").value("RECORDED"))
-                .andExpect(jsonPath("$.lines[0].billNo").value("B-101"));
+                .andExpect(jsonPath("$.lines[0].deliveries", hasSize(1)))
+                .andExpect(jsonPath("$.lines[0].deliveries[0].status").value("RECORDED"))
+                .andExpect(jsonPath("$.lines[0].billNo").value("B-101"))
+                .andReturn().getResponse().getContentAsString(), "$.lines[0].deliveries[0].id");
         deliver(supplier, projectId, orderId, cementLine, "{\"quantity\":50}")
                 .andExpect(status().isConflict())
                 .andExpect(code("DELIVERY_EXCEEDS_ORDER"));
 
         // Site confirms; a supplier can't
-        lineAction(supplier, projectId, orderId, cementLine, "confirm").andExpect(status().isForbidden());
-        lineAction(supervisor, projectId, orderId, cementLine, "confirm")
+        deliveryAction(supplier, projectId, orderId, truck, "confirm").andExpect(status().isForbidden());
+        deliveryAction(supervisor, projectId, orderId, truck, "confirm")
                 .andExpect(jsonPath("$.lines[0].deliveryStatus").value("CONFIRMED"))
-                .andExpect(jsonPath("$.lines[0].confirmedBy").isNumber());
+                .andExpect(jsonPath("$.lines[0].deliveries[0].checkedBy").isNumber());
 
         mvc.perform(get("/projects/{id}/stock", projectId).header("Authorization", bearer(owner)))
                 .andExpect(jsonPath("$", hasSize(2)))

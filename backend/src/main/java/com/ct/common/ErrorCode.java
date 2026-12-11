@@ -28,7 +28,7 @@ public enum ErrorCode {
     INVALID_FILE_TYPE(HttpStatus.BAD_REQUEST, "Only photos (JPEG, PNG, WebP) and PDFs can be attached"),
     DUPLICATE_LOG_ITEM(HttpStatus.BAD_REQUEST, "Each item and unit can appear only once in a day's log"),
     DAILY_LOG_EMPTY(HttpStatus.BAD_REQUEST, "Add at least one item used or a note"),
-    INVALID_ATTACHMENT_PURPOSE(HttpStatus.BAD_REQUEST, "purpose must be DELIVERY or BILL here"),
+    INVALID_LOCATION(HttpStatus.BAD_REQUEST, "Give both latitude and longitude, or neither"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
     // 401 Unauthorized
@@ -50,6 +50,7 @@ public enum ErrorCode {
     AGREEMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Agreement not found"),
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "Order not found"),
     ORDER_LINE_NOT_FOUND(HttpStatus.NOT_FOUND, "Order line not found"),
+    DELIVERY_NOT_FOUND(HttpStatus.NOT_FOUND, "Delivery not found"),
     ATTACHMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Attachment not found"),
     DAILY_LOG_NOT_FOUND(HttpStatus.NOT_FOUND, "Nothing was logged for this day"),
 

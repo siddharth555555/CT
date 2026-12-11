@@ -33,7 +33,7 @@ class SupplierIntegrationTest extends ApiTestSupport {
                 + "\",\"name\":\"Ravi\",\"items\":[\"cement\",\"SAND\"]}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("Ravi"))
-                .andExpect(jsonPath("$.registered").value(false))
+                .andExpect(jsonPath("$.joined").value(false))
                 .andExpect(jsonPath("$.items", contains("CEMENT", "SAND")))
                 .andReturn().getResponse().getContentAsString();
         long supplierId = ((Number) JsonPath.read(added, "$.supplierId")).longValue();
@@ -63,7 +63,7 @@ class SupplierIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$", hasSize(2)))
                 .andExpect(jsonPath("$[0].myRole").value("SUPPLIER"));
         mvc.perform(get("/projects/{id}/suppliers", projectA).header("Authorization", bearer(ownerA)))
-                .andExpect(jsonPath("$[0].registered").value(true));
+                .andExpect(jsonPath("$[0].joined").value(true));
 
         // No project details for a supplier: 403, not 404 (they are linked)
         mvc.perform(get("/projects/{id}/members", projectA).header("Authorization", bearer(supplier)))
@@ -125,6 +125,6 @@ class SupplierIntegrationTest extends ApiTestSupport {
 
         addSupplier(owner, projectId, "{\"phone\":\"9700000022\",\"items\":[\"TILES\"]}")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.registered").value(true));
+                .andExpect(jsonPath("$.joined").value(true));
     }
 }

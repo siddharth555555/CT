@@ -21,6 +21,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * An order placed with one of the project's suppliers. Lines carry the items, deliveries and bills;
@@ -81,22 +82,44 @@ public class PurchaseOrder extends BaseEntity {
         status = OrderStatus.CANCELLED;
     }
 
-    /** Adds a delivery to a line and moves the order to PARTLY_DELIVERED or DELIVERED. */
-    public void recordDelivery(Long lineId, BigDecimal qty, LocalDate on) {
+    /**
+     * Adds a truck to a line and moves the order to PARTLY_DELIVERED or DELIVERED.
+     *
+     * @throws ApiException INVALID_ORDER_STATE unless ACCEPTED or PARTLY_DELIVERED
+     */
+    public Delivery recordDelivery(Long lineId, BigDecimal qty, LocalDate on, BigDecimal latitude,
+                                   BigDecimal longitude) {
         requireStatus(OrderStatus.ACCEPTED, OrderStatus.PARTLY_DELIVERED);
-        line(lineId).recordDelivery(qty, on);
+        Delivery delivery = line(lineId).recordDelivery(qty, on, latitude, longitude);
+        updateDeliveryStatus();
+        return delivery;
+    }
+
+    /**
+     * Changes a truck's quantity after a recount (not once confirmed); the truck waits for the site again.
+     *
+     * @throws ApiException INVALID_ORDER_STATE if the order was turned down or cancelled
+     */
+    public void correctDelivery(Long deliveryId, BigDecimal qty) {
+        requireStatus(OrderStatus.PARTLY_DELIVERED, OrderStatus.DELIVERED);
+        Delivery delivery = delivery(deliveryId);
+        delivery.getLine().correctDelivery(delivery, qty);
+        updateDeliveryStatus();
+    }
+
+    /** Site confirms (true) or disputes (false) one truck. */
+    public void checkDelivery(Long deliveryId, boolean ok, Long userId) {
+        delivery(deliveryId).check(ok, userId);
+    }
+
+    public void setBill(Long lineId, String billNo, LocalDate billDate, BigDecimal billAmount) {
+        requireStatus(OrderStatus.ACCEPTED, OrderStatus.PARTLY_DELIVERED, OrderStatus.DELIVERED);
+        line(lineId).setBill(billNo, billDate, billAmount);
+    }
+
+    private void updateDeliveryStatus() {
         status = lines.stream().allMatch(OrderLine::isFullyDelivered)
                 ? OrderStatus.DELIVERED : OrderStatus.PARTLY_DELIVERED;
-    }
-
-    /** Site confirms (true) or disputes (false) a line's recorded delivery. */
-    public void checkDelivery(Long lineId, boolean ok, Long userId) {
-        line(lineId).check(ok, userId);
-    }
-
-    public void setBill(Long lineId, String billNo, LocalDate billDate) {
-        requireStatus(OrderStatus.ACCEPTED, OrderStatus.PARTLY_DELIVERED, OrderStatus.DELIVERED);
-        line(lineId).setBill(billNo, billDate);
     }
 
     /** Whether payments can still be recorded against this order. */
@@ -119,6 +142,23 @@ public class PurchaseOrder extends BaseEntity {
             sum = sum.add(line.amount());
         }
         return sum;
+    }
+
+    /** Total of the bill amounts entered on its lines, or null if none has one. */
+    public BigDecimal billed() {
+        return lines.stream().map(OrderLine::getBillAmount).filter(Objects::nonNull)
+                .reduce(BigDecimal::add).orElse(null);
+    }
+
+    /** One of this order's trucks, or DELIVERY_NOT_FOUND. */
+    public Delivery delivery(Long deliveryId) {
+        for (OrderLine line : lines) {
+            Delivery delivery = line.delivery(deliveryId);
+            if (delivery != null) {
+                return delivery;
+            }
+        }
+        throw new ApiException(ErrorCode.DELIVERY_NOT_FOUND);
     }
 
     /** One of this order's lines, or ORDER_LINE_NOT_FOUND. */

@@ -1,6 +1,10 @@
 package com.ct.order;
 
 import com.ct.attachment.AttachmentRepository;
+import com.ct.audit.AuditAction;
+import com.ct.audit.AuditLog;
+import com.ct.audit.AuditTarget;
+import com.ct.audit.Changes;
 import com.ct.common.ApiException;
 import com.ct.common.Codes;
 import com.ct.common.Dates;
@@ -36,6 +40,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -44,9 +49,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /**
- * Orders to suppliers (roadmap F14, F16, F22). Members see all of a project's orders; a supplier sees
+ * Orders to suppliers (roadmap F14, F16, F22): placed by the site, delivered one truck at a time, checked
+ * truck by truck, billed per line. Every change goes into the project's history (F05). Members see all of a project's orders; a supplier sees
  * and acts on only their own. Money (total / paid / balance) is shown to those with VIEW_PAYMENTS
  * and to the order's own supplier.
  */
@@ -64,11 +71,13 @@ public class OrderService {
     private final PaymentService paymentService;
     private final AttachmentRepository attachments;
     private final DailyLogService dailyLogService;
+    private final AuditLog audit;
 
     public OrderService(PurchaseOrderRepository orders, ProjectRepository projects,
                         ProjectSupplierRepository projectSuppliers, ConfigService configService,
                         ProjectAccess access, PaymentService paymentService, AttachmentRepository attachments,
-                        DailyLogService dailyLogService) {
+                        DailyLogService dailyLogService, AuditLog audit) {
+        this.audit = audit;
         this.orders = orders;
         this.projects = projects;
         this.projectSuppliers = projectSuppliers;
@@ -102,6 +111,11 @@ public class OrderService {
         }
         link.mergeItems(items);
         orders.saveAndFlush(order);
+        audit.record(projectId, AuditTarget.ORDER, order.getId(), AuditAction.PLACED,
+                order.getSupplier().getName() + ": " + order.getLines().stream()
+                        .map(l -> l.getItem() + " " + plain(l.getQuantity()) + " " + l.getUnit()
+                                + (l.getRate() == null ? "" : " at " + plain(l.getRate())))
+                        .collect(Collectors.joining(", ")));
         return detail(projectId, order);
     }
 
@@ -142,9 +156,9 @@ public class OrderService {
             }
             if (unchecked) {
                 Subquery<Long> recorded = query.subquery(Long.class);
-                Root<OrderLine> line = recorded.from(OrderLine.class);
-                recorded.select(line.get("id")).where(cb.equal(line.get("order"), root),
-                        cb.equal(line.get("deliveryStatus"), DeliveryStatus.RECORDED));
+                Root<Delivery> truck = recorded.from(Delivery.class);
+                recorded.select(truck.get("id")).where(cb.equal(truck.get("line").get("order"), root),
+                        cb.equal(truck.get("status"), DeliveryStatus.RECORDED));
                 where.add(cb.exists(recorded));
             }
             Specs.instantRange(cb, root.get("createdAt"), params, where);
@@ -157,12 +171,15 @@ public class OrderService {
                 .forEach(o -> loaded.put(o.getId(), o));
         boolean seesAllMoney = access.has(projectId, Permission.VIEW_PAYMENTS);
         Map<Long, BigDecimal> paid = paymentService.paidByOrder(projectId);
-        var files = attachments.forOrderLines(loaded.values().stream()
-                .flatMap(o -> o.getLines().stream()).map(OrderLine::getId).toList());
+        List<OrderLine> lines = loaded.values().stream().flatMap(o -> o.getLines().stream()).toList();
+        var lineFiles = attachments.forOrderLines(lines.stream().map(OrderLine::getId).toList());
+        var deliveryFiles = attachments.forDeliveries(lines.stream()
+                .flatMap(l -> l.getDeliveries().stream()).map(Delivery::getId).toList());
         List<OrderResponse> items = page.getContent().stream()
                 .map(o -> loaded.get(o.getId()))
                 .map(o -> OrderResponse.from(o, seesAllMoney || isOwn(o)
-                        ? paymentService.forOrder(o, paid.getOrDefault(o.getId(), BigDecimal.ZERO)) : null, null, files))
+                        ? paymentService.forOrder(o, paid.getOrDefault(o.getId(), BigDecimal.ZERO)) : null, null,
+                        lineFiles, deliveryFiles))
                 .toList();
         return PageResponse.of(page, items, null);
     }
@@ -175,41 +192,94 @@ public class OrderService {
 
     @Transactional
     public OrderResponse accept(Long projectId, Long orderId) {
-        return change(projectId, orderId, PurchaseOrder::accept);
+        return change(projectId, orderId, AuditAction.ACCEPTED, PurchaseOrder::accept);
     }
 
     @Transactional
     public OrderResponse reject(Long projectId, Long orderId) {
-        return change(projectId, orderId, PurchaseOrder::reject);
+        return change(projectId, orderId, AuditAction.REJECTED, PurchaseOrder::reject);
     }
 
     @Transactional
     public OrderResponse cancel(Long projectId, Long orderId) {
-        return change(projectId, orderId, PurchaseOrder::cancel);
+        return change(projectId, orderId, AuditAction.CANCELLED, PurchaseOrder::cancel);
     }
 
-    /** Adds a delivery to a line (date defaults to today), with the bill if it came along. */
+    /**
+     * Records one truck on a line (date defaults to today), with where the phone was and the bill if it
+     * came along.
+     *
+     * @throws ApiException INVALID_LOCATION if only one of latitude and longitude is given
+     */
     @Transactional
     public OrderResponse recordDelivery(Long projectId, Long orderId, Long lineId, DeliveryRequest request) {
-        return change(projectId, orderId, order -> {
-            order.recordDelivery(lineId, request.quantity(),
-                    request.deliveredOn() != null ? request.deliveredOn() : Dates.today());
-            String billNo = Text.trimToNull(request.billNo());
-            if (billNo != null) {
-                order.setBill(lineId, billNo, request.billDate());
-            }
-        });
+        if ((request.latitude() == null) != (request.longitude() == null)) {
+            throw new ApiException(ErrorCode.INVALID_LOCATION);
+        }
+        PurchaseOrder order = visibleOrder(projectId, orderId);
+        Delivery delivery = order.recordDelivery(lineId, request.quantity(),
+                request.deliveredOn() != null ? request.deliveredOn() : Dates.today(),
+                request.latitude(), request.longitude());
+        orders.flush();
+        OrderLine line = delivery.getLine();
+        audit.record(projectId, AuditTarget.DELIVERY, delivery.getId(), AuditAction.RECORDED,
+                "order " + orderId + ": " + line.getItem() + " " + plain(delivery.getQuantity()) + " " + line.getUnit()
+                        + " on " + delivery.getDeliveredOn()
+                        + (delivery.getLatitude() == null ? ", no location"
+                        : ", at " + delivery.getLatitude().toPlainString() + "," + delivery.getLongitude().toPlainString()));
+        String billNo = Text.trimToNull(request.billNo());
+        if (billNo != null) {
+            setBill(projectId, order, line, billNo, request.billDate(), request.billAmount());
+        }
+        return detail(projectId, order);
     }
 
+    /**
+     * Changes one truck's quantity after a recount, e.g. to settle a dispute. The truck goes back to the
+     * site for checking; the old and new quantity stay in the history.
+     *
+     * @throws ApiException DELIVERY_NOT_FOUND; INVALID_DELIVERY_STATE once confirmed; DELIVERY_EXCEEDS_ORDER
+     */
+    @Transactional
+    public OrderResponse correctDelivery(Long projectId, Long orderId, Long deliveryId, BigDecimal quantity) {
+        PurchaseOrder order = visibleOrder(projectId, orderId);
+        BigDecimal before = order.delivery(deliveryId).getQuantity();
+        order.correctDelivery(deliveryId, quantity);
+        audit.record(projectId, AuditTarget.DELIVERY, deliveryId, AuditAction.CORRECTED,
+                new Changes().field("quantity", before, quantity).text());
+        orders.flush();
+        return detail(projectId, order);
+    }
+
+    /** Sets a line's bill number, date and amount (replacing what was there). */
     @Transactional
     public OrderResponse setBill(Long projectId, Long orderId, Long lineId, BillRequest request) {
-        return change(projectId, orderId, order -> order.setBill(lineId, request.billNo().trim(), request.billDate()));
+        PurchaseOrder order = visibleOrder(projectId, orderId);
+        setBill(projectId, order, order.line(lineId), request.billNo().trim(), request.billDate(), request.billAmount());
+        return detail(projectId, order);
     }
 
-    /** Site confirms (true) or disputes (false) a line's recorded delivery. */
+    private void setBill(Long projectId, PurchaseOrder order, OrderLine line, String billNo, LocalDate billDate,
+                         BigDecimal billAmount) {
+        Changes changes = new Changes().field("no", line.getBillNo(), billNo).field("date", line.getBillDate(), billDate)
+                .field("amount", line.getBillAmount(), billAmount);
+        order.setBill(line.getId(), billNo, billDate, billAmount);
+        orders.flush();
+        audit.record(projectId, AuditTarget.ORDER_LINE, line.getId(), AuditAction.BILL_SET,
+                "order " + order.getId() + " " + line.getItem() + ": " + changes.text());
+    }
+
+    /** Site confirms (true) or disputes (false) one truck. */
     @Transactional
-    public OrderResponse checkDelivery(Long projectId, Long orderId, Long lineId, boolean ok) {
-        return change(projectId, orderId, order -> order.checkDelivery(lineId, ok, CurrentUser.id()));
+    public OrderResponse checkDelivery(Long projectId, Long orderId, Long deliveryId, boolean ok) {
+        PurchaseOrder order = visibleOrder(projectId, orderId);
+        order.checkDelivery(deliveryId, ok, CurrentUser.id());
+        Delivery delivery = order.delivery(deliveryId);
+        audit.record(projectId, AuditTarget.DELIVERY, deliveryId, ok ? AuditAction.CONFIRMED : AuditAction.DISPUTED,
+                "order " + orderId + ": " + delivery.getLine().getItem() + " " + plain(delivery.getQuantity()) + " "
+                        + delivery.getLine().getUnit());
+        orders.flush();
+        return detail(projectId, order);
     }
 
     /**
@@ -225,9 +295,7 @@ public class OrderService {
                 BigDecimal[] t = totals.computeIfAbsent(line.getItem() + "|" + line.getUnit(), k -> zeros());
                 t[0] = t[0].add(line.getQuantity());
                 t[1] = t[1].add(line.getDeliveredQty());
-                if (line.getDeliveryStatus() == DeliveryStatus.CONFIRMED) {
-                    t[2] = t[2].add(line.getDeliveredQty());
-                }
+                t[2] = t[2].add(line.confirmedQty());
             }
         }
         for (UsedItem used : dailyLogService.usedTotals(projectId).values()) {
@@ -251,20 +319,28 @@ public class OrderService {
         return new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO};
     }
 
-    private OrderResponse change(Long projectId, Long orderId, Consumer<PurchaseOrder> action) {
+    private OrderResponse change(Long projectId, Long orderId, AuditAction audited, Consumer<PurchaseOrder> action) {
         PurchaseOrder order = visibleOrder(projectId, orderId);
         action.accept(order);
+        audit.record(projectId, AuditTarget.ORDER, orderId, audited);
         orders.flush();
         return detail(projectId, order);
     }
 
+    /** "12.5" rather than "12.500", for audit details. */
+    private static String plain(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
+    }
+
     private OrderResponse detail(Long projectId, PurchaseOrder order) {
         boolean seesMoney = access.has(projectId, Permission.VIEW_PAYMENTS) || isOwn(order);
-        var files = attachments.forOrderLines(order.getLines().stream().map(OrderLine::getId).toList());
+        var lineFiles = attachments.forOrderLines(order.getLines().stream().map(OrderLine::getId).toList());
+        var deliveryFiles = attachments.forDeliveries(order.getLines().stream()
+                .flatMap(l -> l.getDeliveries().stream()).map(Delivery::getId).toList());
         return seesMoney
                 ? OrderResponse.from(order, paymentService.forOrder(order),
-                        paymentService.listForOrder(order.getId()), files)
-                : OrderResponse.from(order, null, null, files);
+                        paymentService.listForOrder(order.getId()), lineFiles, deliveryFiles)
+                : OrderResponse.from(order, null, null, lineFiles, deliveryFiles);
     }
 
     /**
@@ -274,6 +350,13 @@ public class OrderService {
     @Transactional(readOnly = true)
     public PurchaseOrder visibleOrder(Long projectId, Long orderId) {
         return requireVisible(projectId, orders.getOrThrow(orderId, projectId));
+    }
+
+    /** The order holding a truck, with the same visibility rule as {@link #visibleOrder}. */
+    @Transactional(readOnly = true)
+    public PurchaseOrder visibleOrderOfDelivery(Long projectId, Long deliveryId) {
+        return requireVisible(projectId, orders.findByLines_Deliveries_IdAndProjectId(deliveryId, projectId)
+                .orElseThrow(() -> new ApiException(ErrorCode.DELIVERY_NOT_FOUND)));
     }
 
     /** The order holding a line, with the same visibility rule as {@link #visibleOrder}. */

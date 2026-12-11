@@ -61,13 +61,12 @@ class AttachmentIntegrationTest extends ApiTestSupport {
         long lineId = idAt(placed, "$.lines[0].id");
         mvc.perform(post("/projects/{id}/orders/{oid}/accept", projectId, orderId).header("Authorization", bearer(supplier)))
                 .andExpect(status().isOk());
-        mvc.perform(post("/projects/{id}/orders/{oid}/lines/{lid}/delivery", projectId, orderId, lineId)
-                        .header("Authorization", bearer(supplier))
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"quantity\":50}"))
-                .andExpect(status().isOk());
+        long truck = idAt(deliver(supplier, projectId, orderId, lineId, "{\"quantity\":50}")
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.lines[0].deliveries[0].id");
 
         // The dealer attaches a truck photo and the bill
-        long photo = idAt(lineUpload(supplier, projectId, orderId, lineId, "DELIVERY", file("folder/truck.jpg", JPEG))
+        long photo = idAt(truckUpload(supplier, projectId, orderId, truck, file("folder/truck.jpg", JPEG))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.purpose").value("DELIVERY"))
                 .andExpect(jsonPath("$.fileName").value("truck.jpg"))
@@ -76,18 +75,21 @@ class AttachmentIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.uploadedBy").isNumber())
                 .andReturn().getResponse().getContentAsString(), "$.id");
         // The browser's content type is ignored: the bytes say PDF
-        long bill = idAt(lineUpload(supplier, projectId, orderId, lineId, "BILL",
+        long bill = idAt(billUpload(supplier, projectId, orderId, lineId,
                         new MockMultipartFile("file", "bill.jpg", "image/jpeg", PDF))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.purpose").value("BILL"))
                 .andExpect(jsonPath("$.contentType").value("application/pdf"))
                 .andReturn().getResponse().getContentAsString(), "$.id");
 
         mvc.perform(get("/projects/{id}/orders/{oid}", projectId, orderId).header("Authorization", bearer(owner)))
-                .andExpect(jsonPath("$.lines[0].attachments", hasSize(2)))
-                .andExpect(jsonPath("$.lines[0].attachments[0].id").value(photo))
-                .andExpect(jsonPath("$.lines[0].attachments[1].purpose").value("BILL"));
+                .andExpect(jsonPath("$.lines[0].attachments", hasSize(1)))
+                .andExpect(jsonPath("$.lines[0].attachments[0].id").value(bill))
+                .andExpect(jsonPath("$.lines[0].deliveries[0].attachments", hasSize(1)))
+                .andExpect(jsonPath("$.lines[0].deliveries[0].attachments[0].id").value(photo));
         mvc.perform(get("/projects/{id}/orders", projectId).header("Authorization", bearer(viewer)))
-                .andExpect(jsonPath("$.items[0].lines[0].attachments", hasSize(2)));
+                .andExpect(jsonPath("$.items[0].lines[0].attachments", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].lines[0].deliveries[0].attachments", hasSize(1)));
 
         // Anyone who can see the order can open the file
         download(viewer, projectId, photo)
@@ -99,50 +101,54 @@ class AttachmentIntegrationTest extends ApiTestSupport {
         download(supervisor, projectId, bill).andExpect(content().bytes(PDF));
 
         // Another supplier can't reach this order or its files; outsiders can't see the project
-        lineUpload(otherSupplier, projectId, orderId, lineId, "DELIVERY", file("x.jpg", JPEG))
+        truckUpload(otherSupplier, projectId, orderId, truck, file("x.jpg", JPEG))
                 .andExpect(status().isNotFound())
                 .andExpect(code("ORDER_NOT_FOUND"));
+        billUpload(otherSupplier, projectId, orderId, lineId, file("x.jpg", JPEG)).andExpect(code("ORDER_NOT_FOUND"));
         download(otherSupplier, projectId, photo).andExpect(code("ORDER_NOT_FOUND"));
         download(outsider, projectId, photo).andExpect(status().isNotFound()).andExpect(code("PROJECT_NOT_FOUND"));
         mvc.perform(get("/projects/{id}/attachments/{aid}/file", projectId, photo))
                 .andExpect(status().isUnauthorized());
-        lineUpload(viewer, projectId, orderId, lineId, "DELIVERY", file("x.jpg", JPEG))
+        truckUpload(viewer, projectId, orderId, truck, file("x.jpg", JPEG))
                 .andExpect(status().isForbidden())
                 .andExpect(code("ACCESS_DENIED"));
 
         // Input checks
-        lineUpload(supervisor, projectId, orderId, lineId, "DELIVERY",
+        truckUpload(supervisor, projectId, orderId, truck,
                 file("notes.txt", "hello".getBytes(StandardCharsets.US_ASCII)))
                 .andExpect(status().isBadRequest())
                 .andExpect(code("INVALID_FILE_TYPE"));
-        lineUpload(supervisor, projectId, orderId, lineId, "DELIVERY", file("empty.jpg", new byte[0]))
+        truckUpload(supervisor, projectId, orderId, truck, file("empty.jpg", new byte[0]))
                 .andExpect(code("FILE_REQUIRED"));
-        mvc.perform(multipart("/projects/{id}/orders/{oid}/lines/{lid}/attachments", projectId, orderId, lineId)
-                        .param("purpose", "DELIVERY").header("Authorization", bearer(supervisor)))
+        mvc.perform(multipart("/projects/{id}/orders/{oid}/deliveries/{did}/attachments", projectId, orderId, truck)
+                        .header("Authorization", bearer(supervisor)))
                 .andExpect(status().isBadRequest())
                 .andExpect(code("FILE_REQUIRED"));
-        lineUpload(supervisor, projectId, orderId, lineId, "SIGN_OFF", file("x.jpg", JPEG))
-                .andExpect(code("INVALID_ATTACHMENT_PURPOSE"));
-        lineUpload(supervisor, projectId, orderId, lineId, "SELFIE", file("x.jpg", JPEG))
-                .andExpect(code("VALIDATION_FAILED"));
-        lineUpload(supervisor, projectId, orderId, 999999L, "DELIVERY", file("x.jpg", JPEG))
+        billUpload(supervisor, projectId, orderId, 999999L, file("x.jpg", JPEG))
                 .andExpect(code("ORDER_LINE_NOT_FOUND"));
+        truckUpload(supervisor, projectId, orderId, 999999L, file("x.jpg", JPEG))
+                .andExpect(code("DELIVERY_NOT_FOUND"));
 
         // Only the uploader removes
         remove(supervisor, projectId, photo).andExpect(status().isForbidden()).andExpect(code("ACCESS_DENIED"));
 
-        // Once the site confirms, delivery photos lock; the bill can still change
-        mvc.perform(post("/projects/{id}/orders/{oid}/lines/{lid}/confirm", projectId, orderId, lineId)
-                        .header("Authorization", bearer(supervisor)))
-                .andExpect(status().isOk());
-        lineUpload(supplier, projectId, orderId, lineId, "DELIVERY", file("late.jpg", JPEG))
+        // Once the site confirms the truck, its photos lock; the bill can still change
+        deliveryAction(supervisor, projectId, orderId, truck, "confirm").andExpect(status().isOk());
+        truckUpload(supplier, projectId, orderId, truck, file("late.jpg", JPEG))
                 .andExpect(status().isConflict())
                 .andExpect(code("ATTACHMENT_LOCKED"));
         remove(supplier, projectId, photo).andExpect(code("ATTACHMENT_LOCKED"));
         remove(supplier, projectId, bill).andExpect(status().isNoContent());
         download(owner, projectId, bill).andExpect(status().isNotFound()).andExpect(code("ATTACHMENT_NOT_FOUND"));
         mvc.perform(get("/projects/{id}/orders/{oid}", projectId, orderId).header("Authorization", bearer(owner)))
-                .andExpect(jsonPath("$.lines[0].attachments", hasSize(1)));
+                .andExpect(jsonPath("$.lines[0].attachments", hasSize(0)))
+                .andExpect(jsonPath("$.lines[0].deliveries[0].attachments", hasSize(1)));
+
+        // Every upload and removal is in the history
+        mvc.perform(get("/projects/{id}/history?target=ATTACHMENT", projectId).header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$.total").value(3))
+                .andExpect(jsonPath("$.items[0].action").value("REMOVED"))
+                .andExpect(jsonPath("$.items[0].targetId").value(bill));
     }
 
     @Test
@@ -243,10 +249,16 @@ class AttachmentIntegrationTest extends ApiTestSupport {
         return new MockMultipartFile("file", name, "application/octet-stream", bytes);
     }
 
-    private ResultActions lineUpload(String token, long projectId, long orderId, long lineId, String purpose,
+    private ResultActions billUpload(String token, long projectId, long orderId, long lineId,
                                      MockMultipartFile file) throws Exception {
         return mvc.perform(upload("/projects/{id}/orders/{oid}/lines/{lid}/attachments", file, projectId, orderId, lineId)
-                .param("purpose", purpose).header("Authorization", bearer(token)));
+                .header("Authorization", bearer(token)));
+    }
+
+    private ResultActions truckUpload(String token, long projectId, long orderId, long deliveryId,
+                                      MockMultipartFile file) throws Exception {
+        return mvc.perform(upload("/projects/{id}/orders/{oid}/deliveries/{did}/attachments", file, projectId, orderId,
+                deliveryId).header("Authorization", bearer(token)));
     }
 
     private ResultActions stageUpload(String token, long projectId, long stageId, MockMultipartFile file)

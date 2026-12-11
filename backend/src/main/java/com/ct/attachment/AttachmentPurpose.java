@@ -1,12 +1,12 @@
 package com.ct.attachment;
 
 /**
- * What an attachment proves, which also fixes what it hangs on: DELIVERY and BILL on an order line,
+ * What an attachment proves, which also fixes what it hangs on: DELIVERY on a truck (delivery), BILL on an order line,
  * SIGN_OFF on a stage, PAYMENT_REQUEST on a milestone,
  * DAILY_LOG on a day's site log (enforced by a check constraint too).
  */
 public enum AttachmentPurpose {
-    /** Photo of material arriving on site (truck, bags, challan). */
+    /** Photo of one truck's material arriving on site (truck, bags, challan). */
     DELIVERY,
     /** The dealer's bill or invoice. */
     BILL,

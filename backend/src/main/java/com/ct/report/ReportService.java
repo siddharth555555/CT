@@ -3,7 +3,7 @@ package com.ct.report;
 import com.ct.common.Dates;
 import com.ct.config.ConfigService;
 import com.ct.dailylog.DailyLogService;
-import com.ct.order.DeliveryStatus;
+import com.ct.order.Delivery;
 import com.ct.order.OrderLine;
 import com.ct.order.OrderService;
 import com.ct.order.PurchaseOrder;
@@ -28,8 +28,9 @@ import java.util.List;
  * Owner-facing reports built from data already stored, so nothing new is saved: mismatch alerts (F23)
  * and the daily summary (F24). Both are worked out on each request; WhatsApp delivery comes later.
  *
- * <p>Alerts: an item used more than delivered (from stock), a disputed delivery, and a delivery not
- * checked by the site within {@code alerts.unconfirmed-days}. Rejected and cancelled orders don't count.
+ * <p>Alerts: an item used more than delivered (from stock), a disputed truck, a truck not checked by the
+ * site within {@code alerts.unconfirmed-days}, and a bill asking for more than the delivered value
+ * (delivered x rate, GST included in the rate). Rejected and cancelled orders don't count.
  */
 @Service
 public class ReportService {
@@ -51,34 +52,46 @@ public class ReportService {
         this.access = access;
     }
 
-    /** Open mismatches: overused items first (by item), then delivery alerts (oldest delivery first). */
+    /**
+     * Open mismatches: overused items first (by item), then truck alerts (oldest first), then bills above
+     * the delivered value.
+     */
     @Transactional(readOnly = true)
     public List<AlertResponse> alerts(Long projectId) {
         List<AlertResponse> alerts = new ArrayList<>();
         for (StockResponse s : orderService.stock(projectId)) {
             if (s.inStock().signum() < 0) {
                 alerts.add(new AlertResponse(AlertType.OVERUSED, s.item(), s.unit(), s.inStock().negate(),
-                        null, null, null, null));
+                        null, null, null, null, null, null));
             }
         }
         LocalDate overdue = Dates.today().minusDays(configService.alertsUnconfirmedDays());
         List<AlertResponse> deliveries = new ArrayList<>();
+        List<AlertResponse> bills = new ArrayList<>();
         for (PurchaseOrder order : orderService.liveOrders(projectId)) {
+            String supplier = order.getSupplier().getName();
             for (OrderLine line : order.getLines()) {
-                AlertType type = switch (line.getDeliveryStatus()) {
-                    case DISPUTED -> AlertType.DELIVERY_DISPUTED;
-                    case RECORDED -> line.getDeliveredOn() != null && !line.getDeliveredOn().isAfter(overdue)
-                            ? AlertType.DELIVERY_UNCONFIRMED : null;
-                    default -> null;
-                };
-                if (type != null) {
-                    deliveries.add(new AlertResponse(type, line.getItem(), line.getUnit(), line.getDeliveredQty(),
-                            order.getId(), line.getId(), order.getSupplier().getName(), line.getDeliveredOn()));
+                for (Delivery truck : line.getDeliveries()) {
+                    AlertType type = switch (truck.getStatus()) {
+                        case DISPUTED -> AlertType.DELIVERY_DISPUTED;
+                        case RECORDED -> truck.getDeliveredOn().isAfter(overdue) ? null : AlertType.DELIVERY_UNCONFIRMED;
+                        default -> null;
+                    };
+                    if (type != null) {
+                        deliveries.add(new AlertResponse(type, line.getItem(), line.getUnit(), truck.getQuantity(),
+                                order.getId(), line.getId(), truck.getId(), supplier, truck.getDeliveredOn(), null));
+                    }
+                }
+                if (line.isBillAboveDelivered()) {
+                    bills.add(new AlertResponse(AlertType.BILL_ABOVE_DELIVERED, line.getItem(), line.getUnit(),
+                            line.getDeliveredQty(), order.getId(), line.getId(), null, supplier, line.getBillDate(),
+                            line.getBillAmount().subtract(line.deliveredAmount())));
                 }
             }
         }
         deliveries.sort((a, b) -> a.since() == null ? 1 : b.since() == null ? -1 : a.since().compareTo(b.since()));
         alerts.addAll(deliveries);
+        alerts.addAll(bills);
         return alerts;
     }
 
@@ -91,10 +104,12 @@ public class ReportService {
         List<SummaryResponse.Delivery> deliveries = new ArrayList<>();
         for (PurchaseOrder order : orderService.liveOrders(projectId)) {
             for (OrderLine line : order.getLines()) {
-                if (date.equals(line.getDeliveredOn()) && line.getDeliveryStatus() != DeliveryStatus.PENDING) {
-                    deliveries.add(new SummaryResponse.Delivery(order.getId(), line.getId(),
-                            order.getSupplier().getName(), line.getItem(), line.getUnit(), line.getDeliveredQty(),
-                            line.getDeliveryStatus()));
+                for (Delivery truck : line.getDeliveries()) {
+                    if (date.equals(truck.getDeliveredOn())) {
+                        deliveries.add(new SummaryResponse.Delivery(order.getId(), line.getId(), truck.getId(),
+                                order.getSupplier().getName(), line.getItem(), line.getUnit(), truck.getQuantity(),
+                                truck.getStatus()));
+                    }
                 }
             }
         }

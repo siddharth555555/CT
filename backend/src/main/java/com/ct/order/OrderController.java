@@ -3,6 +3,7 @@ package com.ct.order;
 import com.ct.common.ListParams;
 import com.ct.common.PageResponse;
 import com.ct.order.dto.BillRequest;
+import com.ct.order.dto.CorrectDeliveryRequest;
 import com.ct.order.dto.CreateOrderRequest;
 import com.ct.order.dto.DeliveryRequest;
 import com.ct.order.dto.OrderResponse;
@@ -25,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * Orders, their deliveries and bills, and the project's stock. A supplier only ever sees their own
+ * Orders, their deliveries (one per truck) and bills, and the project's stock. A supplier only ever sees their own
  * orders (others are 404 to them).
  */
 @RestController
@@ -85,6 +86,7 @@ public class OrderController {
         return orderService.cancel(projectId, orderId);
     }
 
+    /** One truck unloading; latitude/longitude (both or neither) record where the phone was. */
     @PostMapping("/orders/{orderId}/lines/{lineId}/delivery")
     @PreAuthorize("@access.can(#projectId, 'RECORD_DELIVERY')")
     public OrderResponse recordDelivery(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
@@ -100,18 +102,27 @@ public class OrderController {
         return orderService.setBill(projectId, orderId, lineId, request);
     }
 
-    @PostMapping("/orders/{orderId}/lines/{lineId}/confirm")
-    @PreAuthorize("@access.can(#projectId, 'CONFIRM_DELIVERY')")
-    public OrderResponse confirm(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
-                                 @PathVariable @Positive Long lineId) {
-        return orderService.checkDelivery(projectId, orderId, lineId, true);
+    /** A recount of one truck (e.g. to settle a dispute); it goes back to the site for checking. */
+    @PutMapping("/orders/{orderId}/deliveries/{deliveryId}")
+    @PreAuthorize("@access.can(#projectId, 'RECORD_DELIVERY')")
+    public OrderResponse correctDelivery(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
+                                         @PathVariable @Positive Long deliveryId,
+                                         @Valid @RequestBody CorrectDeliveryRequest request) {
+        return orderService.correctDelivery(projectId, orderId, deliveryId, request.quantity());
     }
 
-    @PostMapping("/orders/{orderId}/lines/{lineId}/dispute")
+    @PostMapping("/orders/{orderId}/deliveries/{deliveryId}/confirm")
+    @PreAuthorize("@access.can(#projectId, 'CONFIRM_DELIVERY')")
+    public OrderResponse confirm(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
+                                 @PathVariable @Positive Long deliveryId) {
+        return orderService.checkDelivery(projectId, orderId, deliveryId, true);
+    }
+
+    @PostMapping("/orders/{orderId}/deliveries/{deliveryId}/dispute")
     @PreAuthorize("@access.can(#projectId, 'CONFIRM_DELIVERY')")
     public OrderResponse dispute(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
-                                 @PathVariable @Positive Long lineId) {
-        return orderService.checkDelivery(projectId, orderId, lineId, false);
+                                 @PathVariable @Positive Long deliveryId) {
+        return orderService.checkDelivery(projectId, orderId, deliveryId, false);
     }
 
     /** Ordered / delivered / confirmed per item, across live orders. */

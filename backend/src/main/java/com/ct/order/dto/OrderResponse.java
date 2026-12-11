@@ -6,6 +6,7 @@ import com.ct.order.PurchaseOrder;
 import com.ct.payment.PaymentSummary;
 import com.ct.payment.dto.PaymentResponse;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -14,20 +15,26 @@ import java.util.Map;
  * An order with its lines.
  *
  * @param money    total / paid / balance / payment status; null if the caller can't see payments
+ * @param billed   total of the bill amounts on its lines; null if none, or if the caller can't see payments
  * @param payments only on the single-order view, and only if the caller can see payments
  * @see OrderLineResponse#attachments()
  */
 public record OrderResponse(Long id, Long supplierId, String supplierName, String supplierPhone, OrderStatus status,
                             String notes, List<OrderLineResponse> lines, PaymentSummary money,
-                            List<PaymentResponse> payments, Long placedBy, Instant placedAt) {
+                            BigDecimal billed, List<PaymentResponse> payments, Long placedBy, Instant placedAt) {
 
-    /** @param files order line id -> its attachments */
+    /**
+     * @param lineFiles     order line id -> its bill files
+     * @param deliveryFiles delivery id -> its photos
+     */
     public static OrderResponse from(PurchaseOrder o, PaymentSummary money, List<PaymentResponse> payments,
-                                     Map<Long, List<AttachmentResponse>> files) {
+                                     Map<Long, List<AttachmentResponse>> lineFiles,
+                                     Map<Long, List<AttachmentResponse>> deliveryFiles) {
         return new OrderResponse(o.getId(), o.getSupplier().getId(), o.getSupplier().getName(),
                 o.getSupplier().getPhone(), o.getStatus(), o.getNotes(),
                 o.getLines().stream()
-                        .map(l -> OrderLineResponse.from(l, files.getOrDefault(l.getId(), List.of()))).toList(), money, payments,
+                        .map(l -> OrderLineResponse.from(l, lineFiles, deliveryFiles)).toList(), money,
+                money == null ? null : o.billed(), payments,
                 o.getCreatedBy(), o.getCreatedAt());
     }
 }

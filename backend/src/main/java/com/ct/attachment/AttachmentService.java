@@ -1,5 +1,8 @@
 package com.ct.attachment;
 
+import com.ct.audit.AuditAction;
+import com.ct.audit.AuditLog;
+import com.ct.audit.AuditTarget;
 import com.ct.attachment.dto.AttachmentResponse;
 import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
@@ -10,8 +13,8 @@ import com.ct.dailylog.DailyLogService;
 import com.ct.milestone.Milestone;
 import com.ct.milestone.MilestoneRepository;
 import com.ct.milestone.MilestoneStatus;
+import com.ct.order.Delivery;
 import com.ct.order.DeliveryStatus;
-import com.ct.order.OrderLine;
 import com.ct.order.OrderService;
 import com.ct.order.OrderStatus;
 import com.ct.order.PurchaseOrder;
@@ -36,12 +39,12 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Photos and PDFs as proof (roadmap F19): on a delivery or bill (order line), a stage's work, or a
+ * Photos and PDFs as proof (roadmap F19): on a truck (delivery), a bill (order line), a stage's work, or a
  * milestone payment request; and site photos on a day's log (F18).
  *
  * <p>Rules:
  * <ul>
- *   <li>Who adds: order lines follow order visibility (a supplier only on their own orders); a stage
+ *   <li>Who adds: bills (order line) and truck photos (delivery) follow order visibility (a supplier only on their own orders); a stage
  *       takes files from the OWNER, the stage's own role or its sign-off role; a milestone only from
  *       its payee; a daily log from anyone with LOG_WORK. Everyone else gets ACCESS_DENIED.</li>
  *   <li>The type is read from the file's bytes (JPEG, PNG, WebP, PDF, as allowed by
@@ -73,11 +76,13 @@ public class AttachmentService {
     private final ProjectAccess access;
     private final DailyLogRepository dailyLogs;
     private final DailyLogService dailyLogService;
+    private final AuditLog audit;
 
     public AttachmentService(AttachmentRepository attachments, FileStorage storage, ConfigService configService,
                              OrderService orderService, ProjectStageRepository stages,
                              MilestoneRepository milestones, ProjectAccess access,
-                             DailyLogRepository dailyLogs, DailyLogService dailyLogService) {
+                             DailyLogRepository dailyLogs, DailyLogService dailyLogService, AuditLog audit) {
+        this.audit = audit;
         this.attachments = attachments;
         this.storage = storage;
         this.configService = configService;
@@ -90,21 +95,32 @@ public class AttachmentService {
     }
 
     /**
-     * Attaches a delivery photo or bill to an order line.
+     * Attaches the dealer's bill (photo or PDF) to an order line.
      *
-     * @throws ApiException INVALID_ATTACHMENT_PURPOSE unless DELIVERY or BILL; ORDER_NOT_FOUND for another
-     *                      supplier's order; ATTACHMENT_LOCKED once the order is closed or the delivery confirmed
+     * @throws ApiException ORDER_NOT_FOUND for another supplier's order; ATTACHMENT_LOCKED once the order is
+     *                      turned down or cancelled
      */
     @Transactional
-    public AttachmentResponse addToOrderLine(Long projectId, Long orderId, Long lineId, AttachmentPurpose purpose,
-                                             MultipartFile file) {
-        if (purpose != AttachmentPurpose.DELIVERY && purpose != AttachmentPurpose.BILL) {
-            throw new ApiException(ErrorCode.INVALID_ATTACHMENT_PURPOSE);
-        }
+    public AttachmentResponse addBill(Long projectId, Long orderId, Long lineId, MultipartFile file) {
         PurchaseOrder order = orderService.visibleOrder(projectId, orderId);
-        requireOpen(order, order.line(lineId), purpose);
-        requireRoom(attachments.countByOrderLineIdAndPurposeAndRemovedAtIsNull(lineId, purpose));
-        return store(projectId, purpose, lineId, file);
+        order.line(lineId);
+        requireOpen(order);
+        requireRoom(attachments.countByOrderLineIdAndRemovedAtIsNull(lineId));
+        return store(projectId, AttachmentPurpose.BILL, lineId, file);
+    }
+
+    /**
+     * Attaches a photo of one truck arriving.
+     *
+     * @throws ApiException ORDER_NOT_FOUND for another supplier's order; DELIVERY_NOT_FOUND;
+     *                      ATTACHMENT_LOCKED once the site confirmed that truck
+     */
+    @Transactional
+    public AttachmentResponse addToDelivery(Long projectId, Long orderId, Long deliveryId, MultipartFile file) {
+        PurchaseOrder order = orderService.visibleOrder(projectId, orderId);
+        requireOpen(order, order.delivery(deliveryId));
+        requireRoom(attachments.countByDeliveryIdAndRemovedAtIsNull(deliveryId));
+        return store(projectId, AttachmentPurpose.DELIVERY, deliveryId, file);
     }
 
     /**
@@ -180,35 +196,50 @@ public class AttachmentService {
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         }
         switch (attachment.getPurpose()) {
-            case DELIVERY, BILL -> {
-                PurchaseOrder order = orderService.visibleOrderOfLine(projectId, attachment.getOrderLineId());
-                requireOpen(order, order.line(attachment.getOrderLineId()), attachment.getPurpose());
+            case DELIVERY -> {
+                PurchaseOrder order = orderService.visibleOrderOfDelivery(projectId, attachment.getDeliveryId());
+                requireOpen(order, order.delivery(attachment.getDeliveryId()));
+            }
+            case BILL -> {
+                requireOpen(orderService.visibleOrderOfLine(projectId, attachment.getOrderLineId()));
             }
             case SIGN_OFF -> requireOpen(stages.getOrThrow(attachment.getStageId(), projectId));
             case PAYMENT_REQUEST -> requireOpen(milestones.getOrThrow(attachment.getMilestoneId(), projectId));
             case DAILY_LOG -> requireOpen(dailyLogs.getOrThrow(attachment.getDailyLogId()));
         }
         attachment.remove();
+        audit.record(projectId, AuditTarget.ATTACHMENT, attachmentId, AuditAction.REMOVED, describe(attachment));
         attachments.flush();
     }
 
     private Attachment visible(Long projectId, Long attachmentId) {
         Attachment attachment = attachments.getOrThrow(attachmentId, projectId);
-        if (attachment.getOrderLineId() != null) {
+        if (attachment.getOrderLineId() != null || attachment.getDeliveryId() != null) {
             if (!access.has(projectId, Permission.VIEW_ORDERS)) {
                 throw new ApiException(ErrorCode.ACCESS_DENIED);
             }
-            orderService.visibleOrderOfLine(projectId, attachment.getOrderLineId());
+            if (attachment.getDeliveryId() != null) {
+                orderService.visibleOrderOfDelivery(projectId, attachment.getDeliveryId());
+            } else {
+                orderService.visibleOrderOfLine(projectId, attachment.getOrderLineId());
+            }
         } else if (!access.has(projectId, Permission.VIEW_PROJECT)) {
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         }
         return attachment;
     }
 
-    private static void requireOpen(PurchaseOrder order, OrderLine line, AttachmentPurpose purpose) {
-        boolean confirmed = purpose == AttachmentPurpose.DELIVERY
-                && line.getDeliveryStatus() == DeliveryStatus.CONFIRMED;
-        if (CLOSED_ORDERS.contains(order.getStatus()) || confirmed) {
+    /** Bills stay open until the order is turned down or cancelled. */
+    private static void requireOpen(PurchaseOrder order) {
+        if (CLOSED_ORDERS.contains(order.getStatus())) {
+            throw new ApiException(ErrorCode.ATTACHMENT_LOCKED);
+        }
+    }
+
+    /** A truck's photos also lock once the site confirms it. */
+    private static void requireOpen(PurchaseOrder order, Delivery delivery) {
+        requireOpen(order);
+        if (delivery.getStatus() == DeliveryStatus.CONFIRMED) {
             throw new ApiException(ErrorCode.ATTACHMENT_LOCKED);
         }
     }
@@ -259,7 +290,20 @@ public class AttachmentService {
         storage.put(key, bytes, type);
         Attachment saved = attachments.saveAndFlush(new Attachment(projectId, purpose, targetId,
                 cleanName(file.getOriginalFilename(), type), type, bytes.length, key));
+        audit.record(projectId, AuditTarget.ATTACHMENT, saved.getId(), AuditAction.ADDED, describe(saved));
         return AttachmentResponse.from(saved);
+    }
+
+    /** "DELIVERY photo.jpg on delivery 12", for the audit detail. */
+    private static String describe(Attachment a) {
+        String on = switch (a.getPurpose()) {
+            case DELIVERY -> "delivery " + a.getDeliveryId();
+            case BILL -> "order line " + a.getOrderLineId();
+            case SIGN_OFF -> "stage " + a.getStageId();
+            case PAYMENT_REQUEST -> "milestone " + a.getMilestoneId();
+            case DAILY_LOG -> "daily log " + a.getDailyLogId();
+        };
+        return a.getPurpose() + " " + a.getFileName() + " on " + on;
     }
 
     /** The file type from its first bytes, or null if it's none we know. */

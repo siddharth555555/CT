@@ -153,6 +153,12 @@ class StageMilestoneIntegrationTest extends ApiTestSupport {
         action(contractor, projectId, foundationPay, "request")
                 .andExpect(status().isConflict())
                 .andExpect(code("STAGE_NOT_DONE"));
+        mvc.perform(get("/projects/{id}/history?target=MILESTONE&targetId=" + foundationPay, projectId)
+                        .header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[0].action").value("ACCEPTED"))
+                .andExpect(jsonPath("$.items[0].byUserId").value(contractorId))
+                .andExpect(jsonPath("$.items[1].detail").value("Foundation done, amount 200000, round 1"));
 
         // Architect proposes their fee; owner sends back a lower amount; architect meets halfway; owner accepts
         long fee = idAt(propose(architect, projectId, "{\"title\":\"Design fee\",\"amount\":50000,"

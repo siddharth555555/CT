@@ -13,7 +13,7 @@ import java.util.List;
  * What happened on site on one day, for the owner (roadmap F24).
  *
  * @param log        the day's "used today" log, or null if nothing was logged
- * @param deliveries order lines whose latest delivery was that day
+ * @param deliveries trucks that arrived that day
  * @param stages     stages started or finished that day
  * @param payments   payments made that day; null unless the caller has VIEW_PAYMENTS
  * @param paidTotal  sum of {@code payments}; null with them
@@ -22,9 +22,9 @@ import java.util.List;
 public record SummaryResponse(LocalDate date, DailyLogResponse log, List<Delivery> deliveries, List<StageChange> stages,
                               List<PaymentResponse> payments, BigDecimal paidTotal, List<AlertResponse> alerts) {
 
-    /** @param deliveredQty everything delivered on the line so far */
-    public record Delivery(Long orderId, Long lineId, String supplierName, String item, String unit,
-                           BigDecimal deliveredQty, DeliveryStatus deliveryStatus) {
+    /** One truck: its quantity and where the site's check stands. */
+    public record Delivery(Long orderId, Long lineId, Long deliveryId, String supplierName, String item, String unit,
+                           BigDecimal quantity, DeliveryStatus status) {
     }
 
     /** @param status the stage's status now; {@code started} / {@code finished} say what happened that day */

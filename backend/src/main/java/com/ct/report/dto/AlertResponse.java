@@ -6,11 +6,14 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 /**
- * One mismatch to look at. Order fields are set for delivery alerts only.
+ * One mismatch to look at. Order fields are set for truck and bill alerts only.
  *
- * @param quantity OVERUSED: how much more was used than delivered; delivery alerts: the quantity delivered
- * @param since    delivery alerts: the latest delivery date
+ * @param quantity   OVERUSED: how much more was used than delivered; truck alerts: that truck's quantity;
+ *                   BILL_ABOVE_DELIVERED: the line's delivered quantity
+ * @param deliveryId truck alerts only
+ * @param since      truck alerts: the truck's date; BILL_ABOVE_DELIVERED: the bill date (may be null)
+ * @param amount     BILL_ABOVE_DELIVERED only: how many rupees the bill is above the delivered value
  */
 public record AlertResponse(AlertType type, String item, String unit, BigDecimal quantity, Long orderId,
-                            Long lineId, String supplierName, LocalDate since) {
+                            Long lineId, Long deliveryId, String supplierName, LocalDate since, BigDecimal amount) {
 }
