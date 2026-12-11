@@ -90,6 +90,12 @@ abstract class ApiTestSupport {
                 .header("Authorization", bearer(token)));
     }
 
+    protected ResultActions pay(String token, long projectId, String json) throws Exception {
+        return mvc.perform(post("/projects/{id}/payments", projectId).header("Authorization", bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
     protected static long idAt(String body, String path) {
         return ((Number) JsonPath.read(body, path)).longValue();
     }

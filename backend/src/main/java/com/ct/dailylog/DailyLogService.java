@@ -135,8 +135,8 @@ public class DailyLogService {
 
     /** The project's log for a day, if there is one (for the daily summary). */
     @Transactional(readOnly = true)
-    public Optional<DailyLog> find(Long projectId, LocalDate date) {
-        return logs.findByProjectIdAndLogDate(projectId, date);
+    public Optional<DailyLogResponse> find(Long projectId, LocalDate date) {
+        return logs.findByProjectIdAndLogDate(projectId, date).map(this::response);
     }
 
     /** Item|unit key to total used so far (for stock and alerts). */

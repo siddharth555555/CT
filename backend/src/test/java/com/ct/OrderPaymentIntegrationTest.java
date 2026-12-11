@@ -205,10 +205,4 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
                 + ",\"amount\":1,\"mode\":\"CASH\",\"kind\":\"PART\"}")
                 .andExpect(code("INVALID_PAYMENT_TARGET"));
     }
-
-    private ResultActions pay(String token, long projectId, String json) throws Exception {
-        return mvc.perform(post("/projects/{id}/payments", projectId).header("Authorization", bearer(token))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(json));
-    }
 }

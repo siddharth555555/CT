@@ -220,7 +220,7 @@ public class OrderService {
     @Transactional(readOnly = true)
     public List<StockResponse> stock(Long projectId) {
         Map<String, BigDecimal[]> totals = new TreeMap<>();
-        for (PurchaseOrder order : orders.findByProjectIdAndStatusNotIn(projectId, DEAD)) {
+        for (PurchaseOrder order : liveOrders(projectId)) {
             for (OrderLine line : order.getLines()) {
                 BigDecimal[] t = totals.computeIfAbsent(line.getItem() + "|" + line.getUnit(), k -> zeros());
                 t[0] = t[0].add(line.getQuantity());
@@ -239,6 +239,12 @@ public class OrderService {
             BigDecimal[] t = e.getValue();
             return new StockResponse(key[0], key[1], t[0], t[1], t[2], t[3], t[1].subtract(t[3]));
         }).toList();
+    }
+
+    /** The project's orders that count (not rejected or cancelled), with supplier and lines. */
+    @Transactional(readOnly = true)
+    public List<PurchaseOrder> liveOrders(Long projectId) {
+        return orders.findByProjectIdAndStatusNotIn(projectId, DEAD);
     }
 
     private static BigDecimal[] zeros() {

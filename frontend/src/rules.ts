@@ -1,5 +1,5 @@
 /** Business rules the screens share: stage readiness, whose turn it is on terms, round diffs, and the "Needs you" list. */
-import type { Agreement, Member, Milestone, Negotiated, Order, OrderLine, Role, Stage } from './api'
+import type { Agreement, Alert, Member, Milestone, Negotiated, Order, OrderLine, Role, Stage } from './api'
 import { addDays, day, itemName, qty, roleName, rupees, stageName, todayIso, unitName } from './format'
 
 /** Day the stage may be marked done (start + wait days), or null if it has no wait. */
@@ -96,14 +96,17 @@ export interface Need { key: string; href: string; title: string; detail: string
 
 /**
  * What the signed-in person should act on in one project, built from data the screens already load:
- * deliveries to check, terms to answer, payment requests to approve, stages to sign off or close.
+ * deliveries to check, terms to answer, payment requests to approve, stages to sign off or close, and
+ * mismatch alerts (F23). A late-delivery alert shares its key with the "check the delivery" item, so a
+ * person who can check it sees one entry.
  */
 export function needsFor(input: {
   projectId: number; me: number; role: Role; stages: Stage[]; milestones: Milestone[]; orders: Order[]
   /** Agreements already filtered to those waiting for the caller's answer. */
   agreements: Agreement[]
+  alerts: Alert[]
 }): Need[] {
-  const { projectId, me, role, stages, milestones, orders, agreements } = input
+  const { projectId, me, role, stages, milestones, orders, agreements, alerts } = input
   const needs: Need[] = []
   const today = todayIso()
 
@@ -117,6 +120,12 @@ export function needsFor(input: {
         })
       }
     }
+  }
+
+  const keys = new Set(needs.map((n) => n.key))
+  for (const a of alerts) {
+    const need = alertNeed(projectId, a)
+    if (!keys.has(need.key)) needs.push(need)
   }
 
   for (const a of agreements) {
@@ -147,4 +156,22 @@ export function needsFor(input: {
     }
   }
   return needs
+}
+
+/** A mismatch alert as a "Needs you" entry: overuse links to the daily log, delivery alerts to the order. */
+export function alertNeed(projectId: number, a: Alert): Need {
+  const what = `${qty(a.quantity)} ${unitName(a.unit)} ${itemName(a.item).toLowerCase()}`
+  if (a.type === 'OVERUSED') {
+    return {
+      key: `over-${a.item}-${a.unit}`, href: `#/p/${projectId}/log`, waiting: true,
+      title: `More ${itemName(a.item).toLowerCase()} used than delivered`,
+      detail: `${what} logged beyond what arrived. Check the log or a missing delivery.`,
+    }
+  }
+  const from = `${a.supplierName ?? 'Supplier'}${a.since ? `, ${day(a.since)}` : ''}`
+  return a.type === 'DELIVERY_DISPUTED'
+    ? { key: `disp-${a.lineId}`, href: `#/p/${projectId}/orders/${a.orderId}`, waiting: true,
+        title: `Disputed ${itemName(a.item).toLowerCase()} delivery`, detail: `${from}: ${what}. Settle it with the supplier.` }
+    : { key: `line-${a.lineId}`, href: `#/p/${projectId}/orders/${a.orderId}`, waiting: true,
+        title: `${itemName(a.item)} delivery not checked`, detail: `${from}: ${what}, waiting since ${day(a.since)}.` }
 }

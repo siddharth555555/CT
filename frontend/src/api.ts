@@ -87,6 +87,20 @@ export interface DailyLog {
   loggedBy: number | null; updatedBy: number | null; updatedAt: string
 }
 
+export type AlertType = 'OVERUSED' | 'DELIVERY_DISPUTED' | 'DELIVERY_UNCONFIRMED'
+/** A mismatch for the owner (F23). Order fields are set on delivery alerts only. */
+export interface Alert {
+  type: AlertType; item: string; unit: string; quantity: number; orderId: number | null; lineId: number | null
+  supplierName: string | null; since: string | null
+}
+/** One day on site (F24). payments/paidTotal are null without VIEW_PAYMENTS. */
+export interface Summary {
+  date: string; log: DailyLog | null
+  deliveries: { orderId: number; lineId: number; supplierName: string | null; item: string; unit: string; deliveredQty: number; deliveryStatus: DeliveryStatus }[]
+  stages: { id: number; stageCode: string; floor: number | null; status: StageStatus; started: boolean; finished: boolean }[]
+  payments: Payment[] | null; paidTotal: number | null; alerts: Alert[]
+}
+
 /** An error answer from the backend. `code` comes from the backend's ErrorCode enum. */
 export class ApiError extends Error {
   readonly status: number
@@ -251,6 +265,9 @@ export const api = {
   /** Replaces the whole day. */
   saveDailyLog: (id: number, date: string, body: { items: UsedItem[]; note?: string }) =>
     request<DailyLog>('PUT', `${p(id)}/daily-logs/${date}`, body),
+
+  alerts: (id: number) => request<Alert[]>('GET', `${p(id)}/alerts`),
+  summary: (id: number, date?: string) => request<Summary>('GET', `${p(id)}/summary${qs({ date })}`),
 
   /** Delivery photo or dealer bill on an order line. */
   addLineFile: (id: number, orderId: number, lineId: number, purpose: 'DELIVERY' | 'BILL', file: Blob, name: string) =>
