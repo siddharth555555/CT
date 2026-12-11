@@ -113,8 +113,8 @@ public class PurchaseOrder extends BaseEntity {
     }
 
     /** Site confirms (true) or disputes (false) one truck. */
-    public void checkDelivery(Long deliveryId, boolean ok, Long userId) {
-        delivery(deliveryId).check(ok, userId);
+    public void checkDelivery(Long deliveryId, boolean ok, Long userId, boolean byOwner) {
+        delivery(deliveryId).check(ok, userId, byOwner);
     }
 
     public void setBill(Long lineId, String billNo, LocalDate billDate, BigDecimal billAmount) {

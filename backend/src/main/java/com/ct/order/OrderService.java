@@ -109,8 +109,8 @@ public class OrderService {
      * Logs a truck as it arrives, with no order placed before: a one-line order for what came, accepted
      * at once, with the truck on it (and its bill if given). A supplier may log only their own truck.
      *
-     * @throws ApiException SUPPLIER_NOT_FOUND if the supplier isn't linked (or isn't the calling supplier);
-     *                      INVALID_LOCATION if only one of latitude and longitude is given
+     * @throws ApiException PROJECT_COMPLETED; SUPPLIER_NOT_FOUND if the supplier isn't linked (or isn't the
+     *                      calling supplier); INVALID_LOCATION if only one of latitude and longitude is given
      */
     @Transactional
     public OrderResponse truckArrived(Long projectId, TruckArrivedRequest request) {
@@ -129,6 +129,7 @@ public class OrderService {
     /** Builds and saves an order to a linked supplier, merging its items into the supplier's list. */
     private PurchaseOrder newOrder(Long projectId, Long supplierId, String notes, List<OrderLineRequest> lines) {
         Project project = projects.getOrThrow(projectId);
+        project.requireNotCompleted();
         ProjectSupplier link = projectSuppliers.findByProjectIdAndSupplierId(projectId, supplierId)
                 .filter(ProjectSupplier::isActive)
                 .orElseThrow(() -> new ApiException(ErrorCode.SUPPLIER_NOT_FOUND));
@@ -268,13 +269,14 @@ public class OrderService {
      * Records one truck on a line (date defaults to today), with where the phone was and the bill if it
      * came along.
      *
-     * @throws ApiException INVALID_LOCATION if only one of latitude and longitude is given
+     * @throws ApiException INVALID_LOCATION if only one of latitude and longitude is given; PROJECT_COMPLETED
      */
     @Transactional
     public OrderResponse recordDelivery(Long projectId, Long orderId, Long lineId, DeliveryRequest request) {
         if ((request.latitude() == null) != (request.longitude() == null)) {
             throw new ApiException(ErrorCode.INVALID_LOCATION);
         }
+        projects.getOrThrow(projectId).requireNotCompleted();
         PurchaseOrder order = visibleOrder(projectId, orderId);
         Delivery delivery = order.recordDelivery(lineId, request.quantity(),
                 request.deliveredOn() != null ? request.deliveredOn() : Dates.today(),
@@ -338,15 +340,26 @@ public class OrderService {
                 "order " + order.getId() + " " + line.getItem() + ": " + changes.text());
     }
 
-    /** Site confirms (true) or disputes (false) one truck. */
+    /**
+     * Site confirms (true) or disputes (false) one truck. Confirming needs at least one photo of the truck.
+     * The owner may dispute a truck that was already confirmed (recorded as REJECTED in the history).
+     *
+     * @throws ApiException DELIVERY_NOT_FOUND; TRUCK_PHOTO_REQUIRED; INVALID_DELIVERY_STATE if already checked
+     *                      (and not an owner rejecting a confirmed truck)
+     */
     @Transactional
     public OrderResponse checkDelivery(Long projectId, Long orderId, Long deliveryId, boolean ok) {
         PurchaseOrder order = visibleOrder(projectId, orderId);
-        order.checkDelivery(deliveryId, ok, CurrentUser.id());
         Delivery delivery = order.delivery(deliveryId);
-        audit.record(projectId, AuditTarget.DELIVERY, deliveryId, ok ? AuditAction.CONFIRMED : AuditAction.DISPUTED,
+        if (ok && attachments.countByDeliveryIdAndRemovedAtIsNull(deliveryId) == 0) {
+            throw new ApiException(ErrorCode.TRUCK_PHOTO_REQUIRED);
+        }
+        boolean wasConfirmed = delivery.getStatus() == DeliveryStatus.CONFIRMED;
+        order.checkDelivery(deliveryId, ok, CurrentUser.id(), access.roleOf(projectId) == Role.OWNER);
+        AuditAction action = ok ? AuditAction.CONFIRMED : wasConfirmed ? AuditAction.REJECTED : AuditAction.DISPUTED;
+        audit.record(projectId, AuditTarget.DELIVERY, deliveryId, action,
                 "order " + orderId + ": " + delivery.getLine().getItem() + " " + plain(delivery.getQuantity()) + " "
-                        + delivery.getLine().getUnit());
+                        + delivery.getLine().getUnit() + (wasConfirmed ? ", after it was confirmed" : ""));
         orders.flush();
         return detail(projectId, order);
     }

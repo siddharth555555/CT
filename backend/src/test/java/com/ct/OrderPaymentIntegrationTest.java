@@ -94,8 +94,9 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
                 .andExpect(status().isConflict())
                 .andExpect(code("DELIVERY_EXCEEDS_ORDER"));
 
-        // Site confirms; a supplier can't
+        // Site confirms, once the truck has a photo; a supplier can't
         deliveryAction(supplier, projectId, orderId, truck, "confirm").andExpect(status().isForbidden());
+        truckPhoto(supervisor, projectId, orderId, truck);
         deliveryAction(supervisor, projectId, orderId, truck, "confirm")
                 .andExpect(jsonPath("$.lines[0].deliveryStatus").value("CONFIRMED"))
                 .andExpect(jsonPath("$.lines[0].deliveries[0].checkedBy").isNumber());

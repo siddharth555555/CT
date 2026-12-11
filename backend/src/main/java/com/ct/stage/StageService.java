@@ -105,7 +105,8 @@ public class StageService {
 
     /**
      * Moves a stage. Allowed for the OWNER or the stage's own role. PLANNING stages can move before the
-     * project starts; the rest need it ACTIVE. DONE also needs the sign-off and the wait days.
+     * project starts; the rest need it ACTIVE. DONE also needs the sign-off and the wait days. The
+     * HANDOVER stage marked DONE completes the project.
      */
     @Transactional
     public StageResponse changeStatus(Long projectId, Long stageId, StageStatus status) {
@@ -120,6 +121,10 @@ public class StageService {
         stage.changeStatus(status, Dates.today());
         audit.record(projectId, AuditTarget.STAGE, stageId, AuditAction.STATUS_CHANGED,
                 label(stage) + ": " + before + " -> " + status);
+        if (status == StageStatus.DONE && HANDOVER.equals(stage.getStageCode())) {
+            project.complete();
+            audit.record(projectId, AuditTarget.PROJECT, projectId, AuditAction.COMPLETED, "handover done");
+        }
         return saved(stage);
     }
 
@@ -157,6 +162,9 @@ public class StageService {
     }
 
     /** "SLAB floor 1" or "EXCAVATION", for audit details. */
+    /** The last stage of every plan; once DONE, the site is handed over. */
+    private static final String HANDOVER = "HANDOVER";
+
     private static String label(ProjectStage stage) {
         return stage.getStageCode() + (stage.getFloor() == null ? "" : " floor " + stage.getFloor());
     }

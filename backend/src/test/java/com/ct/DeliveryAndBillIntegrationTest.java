@@ -47,6 +47,12 @@ class DeliveryAndBillIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$.lines[0].deliveries[1].latitude").doesNotExist())
                 .andReturn().getResponse().getContentAsString(), "$.lines[0].deliveries[1].id");
 
+        // Confirming needs a photo of the truck
+        deliveryAction(supervisor, projectId, orderId, first, "confirm")
+                .andExpect(status().isConflict()).andExpect(code("TRUCK_PHOTO_REQUIRED"));
+        truckPhoto(supervisor, projectId, orderId, first);
+        truckPhoto(supervisor, projectId, orderId, second);
+
         // Site confirms the first, disputes the second: the line shows the dispute
         deliveryAction(supervisor, projectId, orderId, first, "confirm").andExpect(status().isOk());
         deliveryAction(supervisor, projectId, orderId, second, "dispute")
@@ -103,6 +109,21 @@ class DeliveryAndBillIntegrationTest extends ApiTestSupport {
         String viewer = login("9010000004");
         addMember(owner, projectId, "9010000004", "VIEWER");
         correct(viewer, projectId, orderId, third, "{\"quantity\":11}").andExpect(status().isForbidden());
+
+        // Only the owner can reject a truck already confirmed: it goes back to disputed, out of confirmed stock
+        deliveryAction(supervisor, projectId, orderId, first, "dispute")
+                .andExpect(status().isConflict()).andExpect(code("INVALID_DELIVERY_STATE"));
+        deliveryAction(owner, projectId, orderId, first, "dispute")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lines[0].deliveries[0].status").value("DISPUTED"));
+        mvc.perform(get("/projects/{id}/stock", projectId).header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$[0].confirmed").value(90));
+        mvc.perform(get("/projects/{id}/history?target=DELIVERY&targetId=" + first, projectId)
+                        .header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$.items[0].action").value("REJECTED"))
+                .andExpect(jsonPath("$.items[0].detail").value("order " + orderId + ": SAND 100 CFT, after it was confirmed"));
+        deliveryAction(owner, projectId, orderId, first, "dispute")
+                .andExpect(status().isConflict()).andExpect(code("INVALID_DELIVERY_STATE"));
     }
 
     @Test
