@@ -37,12 +37,39 @@ const daysAgo = (n) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** Agreement with the contractor over four rounds; the contractor's last changes wait for the owner. */
+async function seedAgreement(P, owner, contractor) {
+  const civil = 'Civil work, labour and material for ground + 1 floor.\nSteel: Fe 550D. Cement: OPC 53.\nFinish in 8 months from site start.\nPenalty: Rs 5,000 per week of delay.'
+  const ag = await call(owner, 'POST', `${P}/agreements`, { partyUserId: contractor.id, title: 'Civil work', terms: civil, amount: 3800000 })
+  await call(contractor, 'POST', `${P}/agreements/${ag.id}/counter`, {
+    title: 'Civil work', amount: 4000000, note: 'Monsoon needs two more months; steel prices are up',
+    terms: civil.replace('8 months', '10 months').replace('Rs 5,000', 'Rs 2,000'),
+  })
+  await call(owner, 'POST', `${P}/agreements/${ag.id}/counter`, {
+    title: 'Civil work', amount: 3900000, note: '9 months is enough; penalty stays',
+    terms: civil.replace('8 months', '9 months'),
+  })
+  await call(contractor, 'POST', `${P}/agreements/${ag.id}/counter`, {
+    title: 'Civil work', amount: 3900000, note: 'Agree on 9 months if the penalty starts after a 2-week grace',
+    terms: civil.replace('8 months', '9 months').replace('Penalty: Rs 5,000 per week of delay.', 'Penalty: Rs 5,000 per week of delay, after a 2-week grace.'),
+  })
+
+}
+
 async function main() {
   for (const p of Object.values(people)) await login(p)
   const { owner, contractor, architect, engineer, supervisor, supplier } = people
 
-  if ((await call(owner, 'GET', '/projects')).some((p) => p.name === 'Sharma house')) {
-    console.log('Demo data is already there.')
+  const existing = (await call(owner, 'GET', '/projects')).find((p) => p.name === 'Sharma house')
+  if (existing) {
+    // Data from an older demo: add what later versions added, then stop.
+    const P = `/projects/${existing.id}`
+    if ((await call(owner, 'GET', `${P}/agreements?size=1`)).total === 0) {
+      await seedAgreement(P, owner, contractor)
+      console.log('Demo data was there; added the contractor agreement (round 4).')
+    } else {
+      console.log('Demo data is already there.')
+    }
     return
   }
 
@@ -89,21 +116,7 @@ async function main() {
   await call(architect, 'POST', `${P}/milestones/${design.id}/accept`)
   await call(architect, 'POST', `${P}/milestones/${design.id}/request`)
 
-  // Agreement with the contractor, negotiated over four rounds; the contractor's last changes wait for the owner.
-  const civil = 'Civil work, labour and material for ground + 1 floor.\nSteel: Fe 550D. Cement: OPC 53.\nFinish in 8 months from site start.\nPenalty: Rs 5,000 per week of delay.'
-  const ag = await call(owner, 'POST', `${P}/agreements`, { partyUserId: contractor.id, title: 'Civil work', terms: civil, amount: 3800000 })
-  await call(contractor, 'POST', `${P}/agreements/${ag.id}/counter`, {
-    title: 'Civil work', amount: 4000000, note: 'Monsoon needs two more months; steel prices are up',
-    terms: civil.replace('8 months', '10 months').replace('Rs 5,000', 'Rs 2,000'),
-  })
-  await call(owner, 'POST', `${P}/agreements/${ag.id}/counter`, {
-    title: 'Civil work', amount: 3900000, note: '9 months is enough; penalty stays',
-    terms: civil.replace('8 months', '9 months'),
-  })
-  await call(contractor, 'POST', `${P}/agreements/${ag.id}/counter`, {
-    title: 'Civil work', amount: 3900000, note: 'Agree on 9 months if the penalty starts after a 2-week grace',
-    terms: civil.replace('8 months', '9 months').replace('Penalty: Rs 5,000 per week of delay.', 'Penalty: Rs 5,000 per week of delay, after a 2-week grace.'),
-  })
+  await seedAgreement(P, owner, contractor)
 
   // Order 1 (Ravi): cement and steel, partly delivered, one delivery not checked yet, part paid.
   let o = await call(owner, 'POST', `${P}/orders`, {
