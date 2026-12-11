@@ -9,6 +9,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
+ * Rates, amounts, the bill amount and the bill's files are left out (null / false / empty) for a caller
+ * who may not see the order's rates.
+ *
  * @param amount          quantity x rate; null if no rate
  * @param deliveredAmount delivered x rate; null if no rate
  * @param deliveredOn     date of the latest truck
@@ -28,13 +31,14 @@ public record OrderLineResponse(Long id, String item, String unit, BigDecimal qu
      * @param lineFiles     line id -> its bill files
      * @param deliveryFiles delivery id -> its photos
      */
-    public static OrderLineResponse from(OrderLine l, Map<Long, List<AttachmentResponse>> lineFiles,
+    public static OrderLineResponse from(OrderLine l, boolean rates, Map<Long, List<AttachmentResponse>> lineFiles,
                                          Map<Long, List<AttachmentResponse>> deliveryFiles) {
-        return new OrderLineResponse(l.getId(), l.getItem(), l.getUnit(), l.getQuantity(), l.getRate(), l.amount(),
-                l.getDeliveredQty(), l.deliveredAmount(), l.getDeliveredOn(), l.getDeliveryStatus(), l.getBillNo(),
-                l.getBillDate(), l.getBillAmount(), l.isBillAboveDelivered(),
+        return new OrderLineResponse(l.getId(), l.getItem(), l.getUnit(), l.getQuantity(),
+                rates ? l.getRate() : null, rates ? l.amount() : null,
+                l.getDeliveredQty(), rates ? l.deliveredAmount() : null, l.getDeliveredOn(), l.getDeliveryStatus(),
+                l.getBillNo(), l.getBillDate(), rates ? l.getBillAmount() : null, rates && l.isBillAboveDelivered(),
                 l.getDeliveries().stream()
                         .map(d -> DeliveryResponse.from(d, deliveryFiles.getOrDefault(d.getId(), List.of()))).toList(),
-                lineFiles.getOrDefault(l.getId(), List.of()));
+                rates ? lineFiles.getOrDefault(l.getId(), List.of()) : List.of());
     }
 }

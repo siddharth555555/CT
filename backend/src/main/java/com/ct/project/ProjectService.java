@@ -63,27 +63,46 @@ public class ProjectService {
         this.audit = audit;
     }
 
-    /** Creates a project with its details and stage plan; the creator becomes its OWNER. */
+    /**
+     * Creates a project with its details and stage plan. The creator becomes its OWNER, or, when they
+     * set it up as its CONTRACTOR, a contractor and site lead (rbac.lead: add people, edit the site), with
+     * the owner invited by phone if given.
+     *
+     * @throws ApiException INVALID_CREATOR_ROLE for any other role; ALREADY_MEMBER if the owner's phone is
+     *                      the creator's own
+     */
     @Transactional
     public ProjectDetailResponse create(Long creatorId, ProjectRequest request) {
+        Role role = request.myRole() == null ? Role.OWNER : request.myRole();
+        if (role != Role.OWNER && role != Role.CONTRACTOR) {
+            throw new ApiException(ErrorCode.INVALID_CREATOR_ROLE);
+        }
         AppUser creator = users.findById(creatorId)
                 .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
         Project project = new Project(request.name().trim(), request.projectType());
         applyDetails(project, request);
         projects.save(project);
-        members.save(new ProjectMember(project, creator, Role.OWNER));
+        ProjectMember me = new ProjectMember(project, creator, role);
+        if (role == Role.CONTRACTOR) {
+            me.makeSiteLead();
+        }
+        members.save(me);
         stageService.syncPlan(project);
-        audit.record(project.getId(), AuditTarget.PROJECT, project.getId(), AuditAction.CREATED, project.getName());
+        audit.record(project.getId(), AuditTarget.PROJECT, project.getId(), AuditAction.CREATED,
+                project.getName() + (role == Role.CONTRACTOR ? ", set up by the contractor" : ""));
+        if (role == Role.CONTRACTOR && Text.trimToNull(request.ownerPhone()) != null) {
+            add(project, request.ownerPhone(), request.ownerName(), Role.OWNER);
+        }
         // Write now so createdAt is filled in the response.
         projects.flush();
-        return ProjectDetailResponse.from(project, Role.OWNER);
+        return ProjectDetailResponse.from(project, role, me.isSiteLead());
     }
 
     /** Full details of one project, with the caller's role on it. */
     @Transactional(readOnly = true)
     public ProjectDetailResponse details(Long projectId) {
         Project project = projects.getOrThrow(projectId);
-        return ProjectDetailResponse.from(project, access.roleOf(projectId));
+        return ProjectDetailResponse.from(project, access.roleOf(projectId), access.isSiteLead(projectId));
     }
 
     /**
@@ -103,7 +122,7 @@ public class ProjectService {
         }
         audit.record(projectId, AuditTarget.PROJECT, projectId, AuditAction.UPDATED, changes.text());
         projects.flush();
-        return ProjectDetailResponse.from(project, access.roleOf(projectId));
+        return ProjectDetailResponse.from(project, access.roleOf(projectId), access.isSiteLead(projectId));
     }
 
     /**
@@ -135,33 +154,43 @@ public class ProjectService {
     /**
      * Adds a person by phone. Creates the user if the number is new.
      * A previously removed member is brought back with the new role; an active one is a 409.
-     * SUPPLIER is not a member role: suppliers are added through the suppliers endpoint.
+     * SUPPLIER is not a member role: suppliers are added through the suppliers endpoint. Only an owner
+     * adds another owner, except on a site that has none yet (set up by its contractor).
      */
     @Transactional
     public MemberResponse addMember(Long projectId, AddMemberRequest request) {
         if (request.role() == Role.SUPPLIER) {
             throw new ApiException(ErrorCode.INVALID_ROLE);
         }
-        String phone = PhoneNumbers.normalize(request.phone());
-        Project project = projects.getOrThrow(projectId);
+        if (request.role() == Role.OWNER && access.roleOf(projectId) != Role.OWNER
+                && members.countByProjectIdAndRoleAndRemovedAtIsNull(projectId, Role.OWNER) > 0) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED);
+        }
+        ProjectMember member = add(projects.getOrThrow(projectId), request.phone(), request.name(), request.role());
+        // Write now so createdAt/version are filled in the response.
+        members.flush();
+        return MemberResponse.from(member);
+    }
+
+    /** Adds (or brings back) a member by phone, creating the user if the number is new. */
+    private ProjectMember add(Project project, String rawPhone, String name, Role role) {
+        Long projectId = project.getId();
+        String phone = PhoneNumbers.normalize(rawPhone);
         AppUser user = users.findByPhone(phone)
-                .orElseGet(() -> users.save(new AppUser(phone, Text.trimToNull(request.name()))));
+                .orElseGet(() -> users.save(new AppUser(phone, Text.trimToNull(name))));
 
         ProjectMember member = members.findByProjectIdAndUserId(projectId, user.getId())
                 .map(existing -> {
                     if (existing.isActive()) {
                         throw new ApiException(ErrorCode.ALREADY_MEMBER);
                     }
-                    existing.reactivate(request.role());
+                    existing.reactivate(role);
                     return existing;
                 })
-                .orElseGet(() -> members.save(new ProjectMember(project, user, request.role())));
+                .orElseGet(() -> members.save(new ProjectMember(project, user, role)));
         audit.record(projectId, AuditTarget.MEMBER, member.getId(), AuditAction.ADDED,
-                (user.getName() != null ? user.getName() + " " : "") + phone + " as " + request.role());
-
-        // Write now so createdAt/version are filled in the response.
-        members.flush();
-        return MemberResponse.from(member);
+                (user.getName() != null ? user.getName() + " " : "") + phone + " as " + role);
+        return member;
     }
 
     /**
@@ -174,7 +203,7 @@ public class ProjectService {
         project.start(Dates.today());
         audit.record(projectId, AuditTarget.PROJECT, projectId, AuditAction.STARTED);
         projects.flush();
-        return ProjectDetailResponse.from(project, access.roleOf(projectId));
+        return ProjectDetailResponse.from(project, access.roleOf(projectId), access.isSiteLead(projectId));
     }
 
     /** Names of the values in {@link #snapshot}, for the audit detail. */
@@ -216,12 +245,18 @@ public class ProjectService {
                 request.startDate(), request.targetEndDate(), attributes);
     }
 
-    /** Removes a member but keeps their row and history. A project always keeps at least one owner. */
+    /**
+     * Removes a member but keeps their row and history. A project always keeps at least one owner, and
+     * only an owner removes an owner or the site lead.
+     */
     @Transactional
     public void removeMember(Long projectId, Long memberId) {
         ProjectMember member = members.findByIdAndProjectId(memberId, projectId)
                 .filter(ProjectMember::isActive)
                 .orElseThrow(() -> new ApiException(ErrorCode.MEMBER_NOT_FOUND));
+        if ((member.getRole() == Role.OWNER || member.isSiteLead()) && access.roleOf(projectId) != Role.OWNER) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED);
+        }
         if (member.getRole() == Role.OWNER
                 && members.countByProjectIdAndRoleAndRemovedAtIsNull(projectId, Role.OWNER) <= 1) {
             throw new ApiException(ErrorCode.LAST_OWNER);

@@ -1,12 +1,15 @@
 package com.ct.project.dto;
 
+import com.ct.common.PhoneNumbers;
 import com.ct.project.ContractType;
 import com.ct.project.ProjectStatus;
 import com.ct.project.ProjectType;
+import com.ct.rbac.Role;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
@@ -24,6 +27,10 @@ import java.util.Map;
  * @param status     null = PLANNING on create, unchanged on update
  * @param attributes display-only details keyed by names from config key project.attributes,
  *                   e.g. {"CITY": "Gurgaon", "PLOT_SIZE": "200 gaj"}; blank values are dropped
+ * @param myRole     create only: OWNER (default) or CONTRACTOR, the creator's role. A contractor becomes
+ *                   the site lead. Ignored on update
+ * @param ownerPhone create only, with myRole CONTRACTOR: the owner to invite (optional). Ignored otherwise
+ * @param ownerName  create only: the owner's name, used if the phone is new
  */
 public record ProjectRequest(
         @NotBlank
@@ -54,5 +61,13 @@ public record ProjectRequest(
         LocalDate targetEndDate,
 
         @Size(max = 20)
-        Map<@NotBlank @Size(max = 40) String, @Size(max = 500) String> attributes) {
+        Map<@NotBlank @Size(max = 40) String, @Size(max = 500) String> attributes,
+
+        Role myRole,
+
+        @Pattern(regexp = PhoneNumbers.INPUT_REGEX, message = PhoneNumbers.INPUT_MESSAGE)
+        String ownerPhone,
+
+        @Size(max = 120)
+        String ownerName) {
 }

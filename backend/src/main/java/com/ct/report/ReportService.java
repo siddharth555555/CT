@@ -8,10 +8,9 @@ import com.ct.order.OrderLine;
 import com.ct.order.OrderService;
 import com.ct.order.PurchaseOrder;
 import com.ct.order.dto.StockResponse;
+import com.ct.payment.MoneyAccess;
 import com.ct.payment.PaymentRepository;
 import com.ct.payment.dto.PaymentResponse;
-import com.ct.rbac.Permission;
-import com.ct.rbac.ProjectAccess;
 import com.ct.report.dto.AlertResponse;
 import com.ct.report.dto.SummaryResponse;
 import com.ct.stage.ProjectStage;
@@ -40,16 +39,16 @@ public class ReportService {
     private final ProjectStageRepository stages;
     private final PaymentRepository payments;
     private final ConfigService configService;
-    private final ProjectAccess access;
+    private final MoneyAccess money;
 
     public ReportService(OrderService orderService, DailyLogService dailyLogService, ProjectStageRepository stages,
-                         PaymentRepository payments, ConfigService configService, ProjectAccess access) {
+                         PaymentRepository payments, ConfigService configService, MoneyAccess money) {
         this.orderService = orderService;
         this.dailyLogService = dailyLogService;
         this.stages = stages;
         this.payments = payments;
         this.configService = configService;
-        this.access = access;
+        this.money = money;
     }
 
     /**
@@ -82,7 +81,7 @@ public class ReportService {
                                 order.getId(), line.getId(), truck.getId(), supplier, truck.getDeliveredOn(), null));
                     }
                 }
-                if (line.isBillAboveDelivered()) {
+                if (line.isBillAboveDelivered() && money.seesRates(projectId, order)) {
                     bills.add(new AlertResponse(AlertType.BILL_ABOVE_DELIVERED, line.getItem(), line.getUnit(),
                             line.getDeliveredQty(), order.getId(), line.getId(), null, supplier, line.getBillDate(),
                             line.getBillAmount().subtract(line.deliveredAmount())));
@@ -96,7 +95,8 @@ public class ReportService {
     }
 
     /**
-     * The day's log, deliveries, stage changes, payments (only with VIEW_PAYMENTS) and the open alerts.
+     * The day's log, deliveries, stage changes, payments (only the caller's own money side, see
+     * {@link MoneyAccess}) and the open alerts.
      * A day with nothing on it returns empty lists, not an error.
      */
     @Transactional(readOnly = true)
@@ -124,8 +124,9 @@ public class ReportService {
         }
         List<PaymentResponse> paid = null;
         BigDecimal paidTotal = null;
-        if (access.has(projectId, Permission.VIEW_PAYMENTS)) {
+        if (money.side(projectId) != null) {
             paid = payments.findByProjectIdAndPaidOnOrderByIdAsc(projectId, date).stream()
+                    .filter(p -> money.sees(projectId, p))
                     .map(PaymentResponse::from).toList();
             paidTotal = paid.stream().map(PaymentResponse::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
         }

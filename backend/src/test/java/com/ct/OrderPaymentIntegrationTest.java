@@ -135,8 +135,10 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
         mvc.perform(get("/projects/{id}/payments", projectId).header("Authorization", bearer(owner)))
                 .andExpect(jsonPath("$.items", hasSize(2)))
                 .andExpect(jsonPath("$.sum").isNumber());
+        // The contractor's ledger holds only his own money: none on a job where the owner buys material
         mvc.perform(get("/projects/{id}/payments", projectId).header("Authorization", bearer(contractor)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
     }
 
     @Test
