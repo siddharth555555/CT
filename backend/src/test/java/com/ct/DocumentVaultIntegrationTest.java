@@ -27,7 +27,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DocumentVaultIntegrationTest extends ApiTestSupport {
 
     private static final byte[] PDF = "%PDF-1.4\n%drawing\n".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'};
 
     @Test
     void membersFileSearchAndVersionDocuments() throws Exception {

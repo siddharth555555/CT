@@ -26,6 +26,20 @@ async function call(who, method, path, body) {
   return text ? JSON.parse(text) : undefined
 }
 
+// The start of a JPEG: enough for the server's type check. Confirming a truck needs a photo of it.
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46])
+async function truckPhoto(who, path) {
+  const form = new FormData()
+  form.append('file', new Blob([JPEG], { type: 'image/jpeg' }), 'truck.jpg')
+  const res = await fetch(`${API}${path}/attachments`, { method: 'POST', headers: { Authorization: `Bearer ${who.token}` }, body: form })
+  if (!res.ok) throw new Error(`POST ${path}/attachments -> ${res.status} ${await res.text()}`)
+}
+/** Photo, then confirm: how the site checks a truck. */
+async function confirmTruck(who, truckPath) {
+  await truckPhoto(who, truckPath)
+  return call(who, 'POST', `${truckPath}/confirm`)
+}
+
 async function login(p) {
   const r = await call(null, 'POST', '/auth/login', { phone: p.phone, otp: OTP, name: p.name })
   p.token = r.token
@@ -132,15 +146,15 @@ async function main() {
   const site = { latitude: 28.4595, longitude: 77.0266 }
   const lastTruck = (order, line) => order.lines.find((l) => l.id === line.id).deliveries.at(-1).id
   o = await call(supplier, 'POST', `${O}/lines/${steel.id}/delivery`, { quantity: 4, deliveredOn: daysAgo(20), ...site, billNo: 'B-2190', billDate: daysAgo(20), billAmount: 248000 })
-  await call(supervisor, 'POST', `${O}/deliveries/${lastTruck(o, steel)}/confirm`)
+  await confirmTruck(supervisor, `${O}/deliveries/${lastTruck(o, steel)}`)
   o = await call(supplier, 'POST', `${O}/lines/${cement.id}/delivery`, { quantity: 100, deliveredOn: daysAgo(15), ...site })
-  await call(supervisor, 'POST', `${O}/deliveries/${lastTruck(o, cement)}/confirm`)
+  await confirmTruck(supervisor, `${O}/deliveries/${lastTruck(o, cement)}`)
   // The second cement truck was counted short on site; Ravi recounted and the site confirmed.
   o = await call(supplier, 'POST', `${O}/lines/${cement.id}/delivery`, { quantity: 70, deliveredOn: daysAgo(15), ...site })
   const short = lastTruck(o, cement)
   await call(supervisor, 'POST', `${O}/deliveries/${short}/dispute`)
   await call(supplier, 'PUT', `${O}/deliveries/${short}`, { quantity: 60 })
-  await call(supervisor, 'POST', `${O}/deliveries/${short}/confirm`)
+  await confirmTruck(supervisor, `${O}/deliveries/${short}`)
   await call(supplier, 'POST', `${O}/lines/${cement.id}/delivery`, { quantity: 120, deliveredOn: daysAgo(1) })
   // Ravi billed all 300 bags though 280 have come: shows as "bill too high" until the rest arrives.
   await call(supplier, 'PUT', `${O}/lines/${cement.id}/bill`, { billNo: 'B-2231', billDate: daysAgo(1), billAmount: 123000 })
@@ -151,7 +165,7 @@ async function main() {
   o = await call(owner, 'POST', `${P}/orders`, { supplierId: gupta.supplierId, lines: [{ item: 'SAND', unit: 'TRUCK', quantity: 6, rate: 4500 }] })
   await call(owner, 'POST', `${P}/orders/${o.id}/accept`)
   o = await call(owner, 'POST', `${P}/orders/${o.id}/lines/${o.lines[0].id}/delivery`, { quantity: 6, deliveredOn: daysAgo(12) })
-  await call(supervisor, 'POST', `${P}/orders/${o.id}/deliveries/${o.lines[0].deliveries[0].id}/confirm`)
+  await confirmTruck(supervisor, `${P}/orders/${o.id}/deliveries/${o.lines[0].deliveries[0].id}`)
   await call(owner, 'POST', `${P}/payments`, { orderId: o.id, amount: 15000, mode: 'CASH', kind: 'PART', paidOn: daysAgo(11) })
 
   // Daily log: what the contractor used yesterday and today (only these two days are open).

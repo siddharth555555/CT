@@ -1,4 +1,4 @@
--- Document vault: each site keeps its drawings, approvals, agreements, reports, bills and warranties in
+-- Document vault (V16): each site keeps its drawings, approvals, agreements, reports, bills and warranties in
 -- one searchable place. No new table: a vault document is an attachment with purpose DOCUMENT that sits
 -- on the project itself rather than on one order, stage, milestone or day.
 --   title, category, notes  what it is, for search (category from config document.categories)

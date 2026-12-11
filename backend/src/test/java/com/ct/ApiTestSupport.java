@@ -6,12 +6,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.ResultMatcher;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -25,6 +27,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 abstract class ApiTestSupport {
 
     protected static final String DUMMY_OTP = "123456";
+    /** The start of a JPEG: enough for the type check on uploads. */
+    protected static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'};
 
     @Autowired
     protected MockMvc mvc;
@@ -95,6 +99,14 @@ abstract class ApiTestSupport {
             throws Exception {
         return mvc.perform(post("/projects/{id}/orders/{oid}/deliveries/{did}/" + action, projectId, orderId, deliveryId)
                 .header("Authorization", bearer(token)));
+    }
+
+    /** Adds a photo to one truck (confirming a truck needs one). */
+    protected void truckPhoto(String token, long projectId, long orderId, long deliveryId) throws Exception {
+        mvc.perform(multipart("/projects/{id}/orders/{oid}/deliveries/{did}/attachments", projectId, orderId, deliveryId)
+                        .file(new MockMultipartFile("file", "truck.jpg", "image/jpeg", JPEG))
+                        .header("Authorization", bearer(token)))
+                .andExpect(status().isCreated());
     }
 
     protected ResultActions pay(String token, long projectId, String json) throws Exception {

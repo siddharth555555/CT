@@ -72,8 +72,12 @@ function Screen({ route, user, projects, error, reloadProjects }: {
 
   const [section, child] = [parts[2], parts[3] ? Number(parts[3]) : undefined]
   if (section === 'log') return <DailyLog {...ctx} query={query} />
-  if (section === 'stages') return child ? <StageDetail {...ctx} stageId={child} /> : <Stages {...ctx} query={query} />
-  if (section === 'orders') return child ? <OrderDetail {...ctx} orderId={child} /> : <Orders {...ctx} query={query} />
+  // A completed (handed over) site takes no new orders or trucks.
+  const completed = summary.status === 'COMPLETED'
+  if (section === 'stages') return child ? <StageDetail {...ctx} stageId={child} onChanged={reloadProjects} /> : <Stages {...ctx} query={query} />
+  if (section === 'orders') return child
+    ? <OrderDetail {...ctx} orderId={child} completed={completed} />
+    : <Orders {...ctx} query={query} completed={completed} />
   if (section === 'money') return <Money {...ctx} query={query} />
   if (section === 'docs') return <Documents {...ctx} query={query} />
   if (section === 'history') return <History {...ctx} query={query} />

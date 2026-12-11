@@ -58,11 +58,11 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `GET /projects/{id}/members` | Members with `VIEW_PROJECT`; `joined` is false until the person logs in once (invited) |
 | `POST /projects/{id}/members`, `DELETE /projects/{id}/members/{memberId}` | Members with `MANAGE_MEMBERS` (OWNER, site lead). Only an owner adds or removes an owner (unless the site has none yet) or removes the site lead |
 | `GET /projects/{id}/suppliers` | Members with `VIEW_PROJECT` |
-| `POST /projects/{id}/suppliers`, `DELETE /projects/{id}/suppliers/{supplierId}` | Members with `MANAGE_SUPPLIERS` |
+| `POST /projects/{id}/suppliers`, `DELETE /projects/{id}/suppliers/{supplierId}` | Members with `MANAGE_SUPPLIERS` (OWNER, CONTRACTOR); family viewers, architects, engineers and supervisors only see suppliers |
 | `GET /me/supplier` | A logged-in supplier: their projects (name only) and all items merged |
 | `POST /projects/{id}/start` | `START_PROJECT` (OWNER, ENGINEER, SUPERVISOR, CONTRACTOR): site work begins, ACTIVE |
 | `GET /projects/{id}/stages` | `VIEW_PROJECT`: the plan (exists from project creation) |
-| `PUT .../stages/{stageId}` | `UPDATE_STAGE`, and the caller must be OWNER or the stage's own role |
+| `PUT .../stages/{stageId}` | `UPDATE_STAGE`, and the caller must be OWNER or the stage's own role. HANDOVER marked DONE makes the site COMPLETED (history: PROJECT COMPLETED); a completed site takes no stage moves, daily logs, orders or trucks (`PROJECT_COMPLETED`), payments still go in. An owner or site lead can set it back to ACTIVE with `PUT /projects/{id}` |
 | `POST .../stages/{stageId}/sign-off` | `SIGN_OFF`, and the caller's role must be the stage's sign-off role |
 | `PUT .../stages/{stageId}/plan` | `EDIT_PROJECT`: planned start / end |
 | `POST /projects/{id}/milestones` | `PROPOSE_TERMS`: owner or the payee proposes (round 1) |
@@ -79,7 +79,7 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `POST .../orders/{id}/lines/{lineId}/delivery` | `RECORD_DELIVERY`: one truck (`quantity`, `deliveredOn`, optional `latitude` + `longitude`, optional bill) |
 | `PUT .../orders/{id}/lines/{lineId}/bill` | `RECORD_DELIVERY`: `billNo`, `billDate`, `billAmount` (₹, GST included); an amount only by whoever sees the order's rates |
 | `PUT .../orders/{id}/deliveries/{deliveryId}` | `RECORD_DELIVERY`: recount one truck (`quantity`); it goes back to RECORDED. Not once confirmed |
-| `POST .../orders/{id}/deliveries/{deliveryId}/confirm` / `dispute` | `CONFIRM_DELIVERY` (OWNER, SUPERVISOR): check one truck |
+| `POST .../orders/{id}/deliveries/{deliveryId}/confirm` / `dispute` | `CONFIRM_DELIVERY` (OWNER, SUPERVISOR): check one truck. Confirming needs at least one photo of the truck (`TRUCK_PHOTO_REQUIRED`). The OWNER can also `dispute` a truck already CONFIRMED (reject it): it goes back to DISPUTED and out of confirmed stock; history action REJECTED |
 | `GET /projects/{id}/stock` | `VIEW_PROJECT`: ordered / delivered / confirmed (confirmed trucks) / used / inStock (delivered minus used) per item |
 | `PUT /projects/{id}/daily-logs/{date}` | `LOG_WORK` (CONTRACTOR): save the whole day's "used today" log |
 | `GET /projects/{id}/daily-logs[/{date}]` | `VIEW_PROJECT`: past days (paged) or one day |
@@ -215,7 +215,7 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V15`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `document.categories` (vault categories), `document.max-mb` (1 to 50, default 25), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
+Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V16`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `document.categories` (vault categories), `document.max-mb` (1 to 50, default 25), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
 `alerts.unconfirmed-days` (1 to 30, default 2), `rbac.lead` (extra permissions of a site lead). Stage plans are in the `stage_template` table.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
@@ -269,7 +269,7 @@ The layout is one app: phone screens below 1024 px, sidebar + dashboard above.
 | `#/p/:id` | Overview: building section by floor, "Needs you" with alerts, "Today on site" (any day), money, people with "Invited, not joined yet" and a WhatsApp invite button for the owner (desktop adds stock, payment terms, recent payments); contractors get a "Log material used today" button | project, stages, milestones, orders, members, suppliers, stock, payments, alerts, summary |
 | `#/p/:id/log?date=` | Daily log: one number box per item on site with what's left, "something else", note, site photos; past days | daily-logs, stock, suppliers, attachments |
 | `#/p/:id/stages[/:stageId]` | Stage plan; one stage with its gates (sign-off, wait days), start / sign off / mark done, photos for the check | `GET/PUT /stages`, `POST /sign-off`, attachments |
-| `#/p/:id/orders[/:orderId]` | Stock and orders; place an order; per line each truck with photos, where it was recorded, confirm / dispute / fix the count; record a truck (adds the phone's location if allowed); bill details with amount and a "too high" warning, bill files; billed / paid / balance; record a payment | orders, stock, payments, attachments |
+| `#/p/:id/orders[/:orderId]` | Stock and orders; place an order; per line each truck with photos, where it was recorded, confirm (once it has a photo) / dispute / fix the count, and the owner's Reject on a confirmed truck; record a truck (adds the phone's location if allowed); bill details with amount and a "too high" warning, bill files; billed / paid / balance; record a payment | orders, stock, payments, attachments |
 | `#/p/:id/docs` | Document vault: search, category chips, older versions, dates; add a document (owner, contractor, architect, engineer) with "everyone" or "only me"; open, see versions, upload a new version, edit details, remove | documents, attachments |
 | `#/p/:id/history` | Owner only: every change with who and when; filter by kind of record, search, dates | history |
 | `#/p/:id/money?view=` | Agreements, payment terms and the ledger, each with search, filters, dates and "Show more" | agreements, milestones, payments |

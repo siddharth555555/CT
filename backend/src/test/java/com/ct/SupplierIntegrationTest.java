@@ -96,6 +96,20 @@ class SupplierIntegrationTest extends ApiTestSupport {
     }
 
     @Test
+    void onlyOwnerAndContractorManageDealers() throws Exception {
+        String owner = login("9700000031");
+        long projectId = createProject(owner, "Bhatia house");
+        String json = "{\"phone\":\"9700000039\",\"items\":[\"SAND\"]}";
+        for (String[] m : new String[][]{{"9700000032", "VIEWER"}, {"9700000033", "ARCHITECT"},
+                {"9700000034", "ENGINEER"}, {"9700000035", "SUPERVISOR"}}) {
+            addMember(owner, projectId, m[0], m[1]);
+            addSupplier(login(m[0]), projectId, json).andExpect(status().isForbidden()).andExpect(code("ACCESS_DENIED"));
+        }
+        addMember(owner, projectId, "9700000036", "CONTRACTOR");
+        addSupplier(login("9700000036"), projectId, json).andExpect(status().isOk());
+    }
+
+    @Test
     void itemsAndRoleAreValidated() throws Exception {
         String owner = login("9700000011");
         long projectId = createProject(owner, "Singh house");

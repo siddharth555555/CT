@@ -47,6 +47,11 @@ export function canCheckDelivery(role: Role): boolean {
   return role === 'OWNER' || role === 'SUPERVISOR'
 }
 
+/** The owner can reject a truck already confirmed (e.g. by the supervisor); it goes back to disputed. */
+export function canRejectTruck(role: Role, truck: Delivery): boolean {
+  return role === 'OWNER' && truck.status === 'CONFIRMED'
+}
+
 /** Trucks the site hasn't checked yet, oldest first, with their line. */
 export function trucksToCheck(order: Order): { line: OrderLine; truck: Delivery }[] {
   return order.lines.flatMap((line) => line.deliveries.filter((d) => d.status === 'RECORDED').map((truck) => ({ line, truck })))

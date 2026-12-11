@@ -51,7 +51,7 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
     <Page
       back={{ href: '#/', label: 'Your sites' }}
       title={project.name}
-      sub={`${project.projectType === 'NEW_BUILD' ? `New build, ${project.floors === 1 ? 'ground floor only' : `ground + ${(project.floors ?? 1) - 1} ${project.floors === 2 ? 'floor' : 'floors'}`}` : 'Renovation'}. ${project.startDate ? `Site work started ${day(project.startDate)}.` : 'Site work not started.'}`}
+      sub={`${project.projectType === 'NEW_BUILD' ? `New build, ${project.floors === 1 ? 'ground floor only' : `ground + ${(project.floors ?? 1) - 1} ${project.floors === 2 ? 'floor' : 'floors'}`}` : 'Renovation'}. ${project.startDate ? `Site work started ${day(project.startDate)}.` : 'Site work not started.'}${project.status === 'COMPLETED' ? ' Completed: handed over.' : ''}`}
       tabs={<ProjectTabs projectId={projectId} role={role} current="overview" />}
     >
       {project.status === 'PLANNING' && manages && (

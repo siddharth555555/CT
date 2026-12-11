@@ -247,6 +247,40 @@ class StageMilestoneIntegrationTest extends ApiTestSupport {
                 .andExpect(code("PROJECT_ALREADY_STARTED"));
     }
 
+    @Test
+    void handoverDoneCompletesTheSite() throws Exception {
+        String owner = login("9500000041");
+        long projectId = createWith(owner, "{\"name\":\"Flat 801\",\"projectType\":\"RENOVATION\"}");
+        long supplierId = idAt(addSupplier(owner, projectId, "{\"phone\":\"9500000042\",\"items\":[\"CEMENT\"]}")
+                .andReturn().getResponse().getContentAsString(), "$.supplierId");
+        mvc.perform(post("/projects/{id}/start", projectId).header("Authorization", bearer(owner)));
+        String plan = stages(owner, projectId).andReturn().getResponse().getContentAsString();
+        long painting = idAt(plan, "$[4].id");
+        long handover = idAt(plan, "$[5].id");
+
+        // Any other stage done keeps the site going; handover done completes it
+        updateStage(owner, projectId, painting, "DONE").andExpect(status().isOk());
+        mvc.perform(get("/projects/{id}", projectId).header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+        updateStage(owner, projectId, handover, "DONE").andExpect(jsonPath("$.status").value("DONE"));
+        mvc.perform(get("/projects/{id}", projectId).header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+        mvc.perform(get("/projects/{id}/history?target=PROJECT", projectId).header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$.items[0].action").value("COMPLETED"));
+
+        // Read only now: no stage moves, no new orders or trucks
+        updateStage(owner, projectId, painting, "IN_PROGRESS").andExpect(code("PROJECT_NOT_ACTIVE"));
+        placeOrder(owner, projectId, "{\"supplierId\":" + supplierId
+                + ",\"lines\":[{\"item\":\"CEMENT\",\"unit\":\"BAG\",\"quantity\":10,\"rate\":400}]}")
+                .andExpect(status().isConflict())
+                .andExpect(code("PROJECT_COMPLETED"));
+        mvc.perform(post("/projects/{id}/deliveries", projectId).header("Authorization", bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"supplierId\":" + supplierId + ",\"item\":\"CEMENT\",\"unit\":\"BAG\",\"rate\":400,"
+                                + "\"delivery\":{\"quantity\":10}}"))
+                .andExpect(code("PROJECT_COMPLETED"));
+    }
+
     private long createWith(String token, String json) throws Exception {
         return idAt(mvc.perform(post("/projects").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
