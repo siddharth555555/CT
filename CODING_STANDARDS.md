@@ -85,6 +85,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **Entities protect their state.** Expose intent methods (`remove()`, `reactivate()`, `mergeItems()`, `nameIfMissing()`), not bare setters.
 - **Lists that grow are filtered and paged on the server.** Take `ListParams` (`q`, `from`, `to`, `sort`, `page`, `size`) plus the list's own filters, build one `Specification` with the `Specs` helpers, and return `PageResponse`. Page on the root entity only; load child collections for that page in a second query (no collection fetch with paging). Short fixed lists (the stage plan) can be filtered in the browser.
 - **Negotiated terms share one model.** Anything agreed in rounds extends `Negotiable` and keeps its rounds in `terms_round`; whose turn it is lives in `TermsSides`. Don't copy those rules into a new feature.
+- **Reports are computed, not stored.** Alerts and summaries are worked out from existing rows on each request (the `report` package). Add a table only when something must be remembered, such as a sent message or an acknowledged alert.
 - **Readable over clever.** Short methods, clear names, early returns.
 
 ## 9. Comments **(owner rule)**
