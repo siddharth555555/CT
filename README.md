@@ -55,7 +55,7 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `POST /projects`, `GET /projects` | Any logged-in user (creator becomes OWNER) |
 | `GET /projects/{id}` | Members with `VIEW_PROJECT`: full details + attributes |
 | `PUT /projects/{id}` | Members with `EDIT_PROJECT` (OWNER): replaces all details |
-| `GET /projects/{id}/members` | Members with `VIEW_PROJECT` |
+| `GET /projects/{id}/members` | Members with `VIEW_PROJECT`; `joined` is false until the person logs in once (invited) |
 | `POST /projects/{id}/members`, `DELETE /projects/{id}/members/{memberId}` | Members with `MANAGE_MEMBERS` |
 | `GET /projects/{id}/suppliers` | Members with `VIEW_PROJECT` |
 | `POST /projects/{id}/suppliers`, `DELETE /projects/{id}/suppliers/{supplierId}` | Members with `MANAGE_SUPPLIERS` |
@@ -75,16 +75,20 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `POST /projects/{id}/orders` / `.../cancel` | `PLACE_ORDER` (OWNER, CONTRACTOR) |
 | `GET /projects/{id}/orders[/{orderId}]` | `VIEW_ORDERS`; a supplier sees only their own orders |
 | `POST .../orders/{id}/accept` / `reject` | `RESPOND_ORDER` (supplier, or OWNER for a contact-only supplier) |
-| `POST .../orders/{id}/lines/{lineId}/delivery`, `PUT .../bill` | `RECORD_DELIVERY` |
-| `POST .../orders/{id}/lines/{lineId}/confirm` / `dispute` | `CONFIRM_DELIVERY` (OWNER, SUPERVISOR) |
-| `GET /projects/{id}/stock` | `VIEW_PROJECT`: ordered / delivered / confirmed / used / inStock (delivered minus used) per item |
+| `POST .../orders/{id}/lines/{lineId}/delivery` | `RECORD_DELIVERY`: one truck (`quantity`, `deliveredOn`, optional `latitude` + `longitude`, optional bill) |
+| `PUT .../orders/{id}/lines/{lineId}/bill` | `RECORD_DELIVERY`: `billNo`, `billDate`, `billAmount` (₹, GST included) |
+| `PUT .../orders/{id}/deliveries/{deliveryId}` | `RECORD_DELIVERY`: recount one truck (`quantity`); it goes back to RECORDED. Not once confirmed |
+| `POST .../orders/{id}/deliveries/{deliveryId}/confirm` / `dispute` | `CONFIRM_DELIVERY` (OWNER, SUPERVISOR): check one truck |
+| `GET /projects/{id}/stock` | `VIEW_PROJECT`: ordered / delivered / confirmed (confirmed trucks) / used / inStock (delivered minus used) per item |
 | `PUT /projects/{id}/daily-logs/{date}` | `LOG_WORK` (CONTRACTOR): save the whole day's "used today" log |
 | `GET /projects/{id}/daily-logs[/{date}]` | `VIEW_PROJECT`: past days (paged) or one day |
 | `POST .../daily-logs/{date}/attachments` | `LOG_WORK`: site photo for a logged day that is still open |
-| `GET /projects/{id}/alerts` | `VIEW_PROJECT`: open mismatches (used more than delivered, disputed, unchecked too long) |
+| `GET /projects/{id}/alerts` | `VIEW_PROJECT`: open mismatches (used more than delivered, disputed truck, truck unchecked too long, bill above delivered value) |
 | `GET /projects/{id}/summary?date=` | `VIEW_PROJECT`: one day on site (today by default); payments only with `VIEW_PAYMENTS` |
 | `POST /projects/{id}/payments` / `GET` | `RECORD_PAYMENT` / `VIEW_PAYMENTS` (OWNER) |
-| `POST .../orders/{id}/lines/{lineId}/attachments?purpose=DELIVERY\|BILL` | `RECORD_DELIVERY` or `RESPOND_ORDER`; a supplier only on their own orders |
+| `GET /projects/{id}/history` | `VIEW_HISTORY` (OWNER): every change, newest first; filters `target` (several, comma-separated), `targetId` |
+| `POST .../orders/{id}/lines/{lineId}/attachments` | The bill's photo or PDF. `RECORD_DELIVERY` or `RESPOND_ORDER`; a supplier only on their own orders |
+| `POST .../orders/{id}/deliveries/{deliveryId}/attachments` | A truck's photo. Same access as bills |
 | `POST .../stages/{stageId}/attachments` | `UPDATE_STAGE` or `SIGN_OFF`, and the caller must be OWNER, the stage's role or its sign-off role |
 | `POST .../milestones/{id}/attachments` | `REQUEST_MILESTONE`, payee only (proof for the payment request) |
 | `GET /projects/{id}/attachments/{aid}/file` | Whoever can see the item: `VIEW_ORDERS` (own orders for a supplier) or `VIEW_PROJECT` |
@@ -96,7 +100,7 @@ Non-members get `404` for a project; members without the permission get `403`.
 side and one party: one side proposes, the other accepts (final, locked), declines, or sends back changes (the next
 round); the sender may withdraw until it's answered. Every round is kept in `terms_round` with a note on what changed.
 
-**Lists** (`orders`, `payments`, `milestones`, `agreements`, `daily-logs`) are filtered and paged on the server and return
+**Lists** (`orders`, `payments`, `milestones`, `agreements`, `daily-logs`, `history`) are filtered and paged on the server and return
 `{items, total, page, size, sum}` (`sum` = total amount of all matches, on payments). Common parameters:
 `q` (search), `from` / `to` (yyyy-mm-dd, India dates, both included), `sort=newest|oldest`, `page` (from 0),
 `size` (1 to 200, default 20). Own filters: orders `status`, `supplierId`, `unchecked`; payments `mode`, `kind`,
@@ -106,9 +110,9 @@ daily logs `item` (dates filter on the log's day)
 `GET /projects/1/orders?q=cement&status=PLACED,ACCEPTED&from=2026-12-01&to=2026-12-31&sort=oldest`.
 
 **Attachments** (photo proof). Uploads are multipart with one `file` part and return the attachment
-(`id, purpose, fileName, contentType, sizeBytes, uploadedBy, uploadedAt`). Order lines, stages and milestones list
-theirs in an `attachments` field. The type is read from the file's bytes (JPEG, PNG, WebP, PDF); size and count limits
-are in config. Files lock (`ATTACHMENT_LOCKED`) once the item is settled: delivery photos when the count is confirmed,
+(`id, purpose, fileName, contentType, sizeBytes, uploadedBy, uploadedAt`). Trucks (deliveries), order lines (bills),
+stages, milestones and daily logs list theirs in an `attachments` field. The type is read from the file's bytes (JPEG, PNG, WebP, PDF); size and count limits
+are in config. Files lock (`ATTACHMENT_LOCKED`) once the item is settled: a truck's photos when the site confirms it,
 any order file when the order is rejected or cancelled, stage photos when the stage is DONE, payment proof unless the
 milestone is AGREED, REQUESTED or REJECTED. Removing hides the row; the file is kept.
 
@@ -117,10 +121,26 @@ milestone is AGREED, REQUESTED or REJECTED. Removing hides the row; the file is 
 (`DAILY_LOG_CLOSED`); the day's photos lock with the same window. Items and units come from config, each once per day
 (`DUPLICATE_LOG_ITEM`); a day needs an item or a note (`DAILY_LOG_EMPTY`). Usage feeds stock (`used`, `inStock`).
 
+**Deliveries and bills** (F16, F14). Each delivery is one truck (`delivery` row) with its own photos, optional GPS
+location and the site's check: RECORDED, then CONFIRMED or DISPUTED. A disputed truck can be recounted, which sends it back
+to RECORDED; nothing is overwritten silently, because the history keeps the old and new count. The order line keeps the
+total (`deliveredQty`) and shows a status worked out from its trucks (PENDING with none, DISPUTED if any is, else
+RECORDED if any waits, else CONFIRMED). The bill (number, date, amount) stays on the line; `billAboveDelivered` is true
+when the bill asks for more than delivered x rate (rates include GST). Orders show `billed` (sum of bill amounts) to
+whoever sees the money.
+
 **Alerts and daily summary** (F23, F24) are worked out on each request from stored data, nothing extra is saved.
-Alerts: `OVERUSED` (logged use beyond deliveries), `DELIVERY_DISPUTED`, `DELIVERY_UNCONFIRMED` (recorded delivery not
-checked within `alerts.unconfirmed-days`). The summary has the day's log, deliveries, stage changes, payments and open
-alerts. In the app for now; WhatsApp delivery comes later.
+Alerts: `OVERUSED` (logged use beyond deliveries), `DELIVERY_DISPUTED` (a disputed truck), `DELIVERY_UNCONFIRMED` (a truck
+not checked within `alerts.unconfirmed-days`), `BILL_ABOVE_DELIVERED` (`amount` = how many rupees too much). The summary
+has the day's log, trucks, stage changes, payments and open alerts. In the app for now; WhatsApp delivery comes later.
+
+**History** (F05). Every change (projects, people, suppliers, stages, terms, orders, trucks, bills, payments, files, daily
+logs) adds an `audit_event` row in the same transaction: who, when, what kind of record and which one, the action, and a
+short detail such as `quantity 120 -> 90`. Rows are never changed or deleted. Only the owner reads it.
+
+**Invites** (F02). Someone added by phone exists before they log in; `joined` stays false on members and suppliers
+until their first login (`app_user.first_login_at`). The app gives the owner a button that opens WhatsApp on their own
+phone with the invite ready to send (a `wa.me` link, no WhatsApp Business account needed).
 
 **Suppliers** (dealer / agent / dalal) are not members. They're shared across projects by phone, can be just a contact,
 and are linked to a user when someone logs in with that phone. On projects they're linked to they get the
@@ -147,7 +167,7 @@ Clients should branch on `code`, not on the message. `errors` appears only for v
 
 All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`):
 
-- `app_user`: phone (unique), name, token_version
+- `app_user`: phone (unique), name, token_version, first_login_at (null = invited, not joined)
 - `project`: name, project_type, contract_type, budget, status, start_date, target_end_date; display-only details in `project_attribute` (keys from config `project.attributes`)
 - `project_member`: project, user, role, removed_at (one row per person per project)
 - `supplier`: phone, name, user (null until they log in); shared across projects
@@ -158,15 +178,17 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 - `agreement`: project, party, title, terms text, amount (optional), round_no, status, proposed / agreed / decided by + at
 - `terms_round`: one row per round of a milestone OR an agreement: round_no, title, amount, stage, terms, note; `created_by` = who sent it
 - `purchase_order`: project, supplier, status, notes
-- `order_line`: item, unit, quantity, rate, delivered_qty, delivered_on, delivery_status, confirmed by/at, bill_no, bill_date
+- `order_line`: item, unit, quantity, rate, delivered_qty (total of its trucks), bill_no, bill_date, bill_amount
+- `delivery`: one truck on an order line: quantity, delivered_on, status (RECORDED/CONFIRMED/DISPUTED), checked by/at, latitude, longitude
 - `payment`: project, order OR milestone, amount, paid_on, mode, kind (ADVANCE/PART/FINAL), reference, note
 - `daily_log`: project, log_date (unique per project), note; `daily_log_item`: item, unit, quantity (value list of the log)
-- `attachment`: project, purpose (DELIVERY/BILL/SIGN_OFF/PAYMENT_REQUEST/DAILY_LOG), exactly one of order_line / stage / milestone / daily_log (matching the purpose), file_name, content_type, size_bytes, storage_key, removed_at
+- `attachment`: project, purpose (DELIVERY/BILL/SIGN_OFF/PAYMENT_REQUEST/DAILY_LOG), exactly one of delivery / order_line / stage / milestone / daily_log (matching the purpose), file_name, content_type, size_bytes, storage_key, removed_at
+- `audit_event`: project, target (kind of record), target_id, action, detail; who and when are `created_by` / `created_at`. Only added, never changed
 - `app_config`: config_key, config_value, description
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V10`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
+Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V11`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
 `alerts.unconfirmed-days` (1 to 30, default 2). Stage plans are in the `stage_template` table.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
@@ -188,11 +210,12 @@ Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_
 | `terms` | `Negotiable` (shared round rules), `TermsRound`, `TermsSides` (whose turn) |
 | `milestone` | Payment milestones (payment terms) |
 | `agreement` | Agreements (contracts) |
-| `order` | Orders, lines (delivery + bill tracking), stock |
+| `order` | Orders, lines (bills), deliveries (one per truck), stock |
 | `payment` | Payment ledger and paid/balance summaries |
 | `attachment` | Photos and PDFs on order lines, stages, milestones and daily logs; `FileStorage` (local folder or S3) |
 | `dailylog` | The contractor's daily "used today" log |
 | `report` | Mismatch alerts and the daily owner summary (computed, no tables) |
+| `audit` | The project history: `AuditLog.record(...)` called by every service write, `Changes` for "old -> new" details |
 
 ## Frontend
 
@@ -216,10 +239,11 @@ The layout is one app: phone screens below 1024 px, sidebar + dashboard above.
 | Route | Screen | Backend calls |
 | --- | --- | --- |
 | `#/` | Your sites; record a new site | `GET/POST /projects` |
-| `#/p/:id` | Overview: building section by floor, "Needs you" with alerts, "Today on site" (any day), money, people (desktop adds stock, payment terms, recent payments); contractors get a "Log material used today" button | project, stages, milestones, orders, members, suppliers, stock, payments, alerts, summary |
+| `#/p/:id` | Overview: building section by floor, "Needs you" with alerts, "Today on site" (any day), money, people with "Invited, not joined yet" and a WhatsApp invite button for the owner (desktop adds stock, payment terms, recent payments); contractors get a "Log material used today" button | project, stages, milestones, orders, members, suppliers, stock, payments, alerts, summary |
 | `#/p/:id/log?date=` | Daily log: one number box per item on site with what's left, "something else", note, site photos; past days | daily-logs, stock, suppliers, attachments |
 | `#/p/:id/stages[/:stageId]` | Stage plan; one stage with its gates (sign-off, wait days), start / sign off / mark done, photos for the check | `GET/PUT /stages`, `POST /sign-off`, attachments |
-| `#/p/:id/orders[/:orderId]` | Stock and orders; place an order; per line record delivery, confirm or dispute, delivery photos and bill; record a payment | orders, stock, payments, attachments |
+| `#/p/:id/orders[/:orderId]` | Stock and orders; place an order; per line each truck with photos, where it was recorded, confirm / dispute / fix the count; record a truck (adds the phone's location if allowed); bill details with amount and a "too high" warning, bill files; billed / paid / balance; record a payment | orders, stock, payments, attachments |
+| `#/p/:id/history` | Owner only: every change with who and when; filter by kind of record, search, dates | history |
 | `#/p/:id/money?view=` | Agreements, payment terms and the ledger, each with search, filters, dates and "Show more" | agreements, milestones, payments |
 | `#/p/:id/agreements/:aid`, `#/p/:id/terms/:mid` | Current terms, whose turn, accept / suggest changes / decline / withdraw, every round with changed lines highlighted; payment terms add proof of work, ask, approve, pay | agreements or milestones, rounds |
 | `#/supplier` | Supplier's own orders across sites; accept or turn down; record deliveries | `GET /me/supplier`, orders |
@@ -239,7 +263,8 @@ GitHub Actions builds and tests both apps on every push to `main` and on pull re
 
 ## Status
 
-Backend: login, projects, suppliers, stage plan with gates, agreed payment terms, orders with deliveries and bills, payments,
-photo and PDF attachments (local or S3 storage), the contractor's daily log with stock left, mismatch alerts and a daily
-owner summary (in the app).
+Backend: login, projects, people with invited / joined, suppliers, stage plan with gates, agreed payment terms, orders
+with per-truck deliveries (location, checks, recounts) and bills with amounts, payments, photo and PDF attachments (local
+or S3 storage), the contractor's daily log with stock left, mismatch alerts, a daily owner summary (in the app) and a
+full history of changes.
 Frontend: every built backend feature has a screen (phone + desktop). Features get added step by step.

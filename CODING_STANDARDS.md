@@ -85,6 +85,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **Entities protect their state.** Expose intent methods (`remove()`, `reactivate()`, `mergeItems()`, `nameIfMissing()`), not bare setters.
 - **Lists that grow are filtered and paged on the server.** Take `ListParams` (`q`, `from`, `to`, `sort`, `page`, `size`) plus the list's own filters, build one `Specification` with the `Specs` helpers, and return `PageResponse`. Page on the root entity only; load child collections for that page in a second query (no collection fetch with paging). Short fixed lists (the stage plan) can be filtered in the browser.
 - **Negotiated terms share one model.** Anything agreed in rounds extends `Negotiable` and keeps its rounds in `terms_round`; whose turn it is lives in `TermsSides`. Don't copy those rules into a new feature.
+- **Every change goes into the history.** A service method that writes project data calls `AuditLog.record(...)` in the same transaction, with a short detail (`Changes` builds "field old -> new"). Audit rows are only added: never updated or deleted. A correction is a new action (e.g. `CORRECTED`), not an overwrite that loses the old value.
 - **Reports are computed, not stored.** Alerts and summaries are worked out from existing rows on each request (the `report` package). Add a table only when something must be remembered, such as a sent message or an acknowledged alert.
 - **Readable over clever.** Short methods, clear names, early returns.
 
@@ -125,5 +126,6 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - [ ] DTO fields and path variables validated
 - [ ] No duplicated helper code; no unused class, DTO or import
 - [ ] `@PreAuthorize` on every project-scoped endpoint, plus any per-record "who" rule in the service
+- [ ] Every new write records an `AuditLog` entry (tested with `GET /projects/{id}/history`)
 - [ ] Tests added; CI green (frontend lint has no warnings)
 - [ ] README + "What's Built" doc updated
