@@ -9,7 +9,8 @@ import { useAction, useLoad } from '../hooks'
 import { day, milestoneStatusName, modeName, paymentModes, paymentStatusName, rupees, stageName, todayIso } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 import { AnswerPanel, CurrentTerms, RoundHistory, TurnLine } from '../terms'
-import { personName, turnOf } from '../rules'
+import { personName, proofOpen, turnOf } from '../rules'
+import { Attachments } from '../attachments'
 
 export default function TermsDetail({ projectId, role, me, milestoneId }: { projectId: number; role: Role; me: number; milestoneId: number }) {
   const { data, error, reload } = useLoad(() => Promise.all([
@@ -61,6 +62,9 @@ export default function TermsDetail({ projectId, role, me, milestoneId }: { proj
               <div><dt>Status</dt><dd style={{ fontSize: 18 }}>{paymentStatusName[m.money.status]}</dd></div>
             </dl>
           )}
+          <Attachments projectId={projectId} me={me} title="Proof of work" files={m.attachments}
+            open={proofOpen(m, me)} after={reload} hint="Add photos of the finished work before you ask for payment."
+            add={(file, name) => api.addMilestoneFile(projectId, m.id, file, name)} />
           <div className="btns">
             {(m.status === 'AGREED' || m.status === 'REJECTED') && m.payeeUserId === me && (
               <button className="btn" type="button" disabled={action.busy} onClick={() => act(() => api.milestoneAction(projectId, m.id, 'request'))}>Ask for this payment</button>

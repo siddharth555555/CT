@@ -1,6 +1,6 @@
 /**
  * The one place that talks to the backend. Types mirror the backend's response records;
- * every call goes through `request`, which adds the token and turns an error response
+ * every call goes through `send`, which adds the token and turns an error response
  * (RFC 9457 ProblemDetail + `code`) into an ApiError. Screens branch on `code`, never on text.
  */
 
@@ -15,7 +15,13 @@ export type OrderStatus = 'PLACED' | 'ACCEPTED' | 'PARTLY_DELIVERED' | 'DELIVERE
 export type DeliveryStatus = 'PENDING' | 'RECORDED' | 'CONFIRMED' | 'DISPUTED'
 export type PaymentKind = 'ADVANCE' | 'PART' | 'FINAL'
 export type PaymentStatus = 'UNPAID' | 'ADVANCE_PAID' | 'PARTLY_PAID' | 'PAID'
+export type AttachmentPurpose = 'DELIVERY' | 'BILL' | 'SIGN_OFF' | 'PAYMENT_REQUEST'
 
+/** A photo or PDF on a delivery, bill, stage or payment request. The bytes come from `api.file`. */
+export interface Attachment {
+  id: number; purpose: AttachmentPurpose; fileName: string; contentType: string; sizeBytes: number
+  uploadedBy: number | null; uploadedAt: string
+}
 export interface User { id: number; phone: string; name: string | null }
 export interface LoginResponse { token: string; expiresAt: string; user: User }
 export interface ProjectSummary { id: number; name: string; myRole: Role; projectType: ProjectType | null; status: ProjectStatus | null }
@@ -31,7 +37,7 @@ export interface Stage {
   id: number; phase: StagePhase; stageCode: string; floor: number | null; seq: number; role: Role
   signoffRole: Role | null; waitDays: number; status: StageStatus; startedOn: string | null
   completedOn: string | null; plannedStart: string | null; plannedEnd: string | null
-  signedOffBy: number | null; signedOffAt: string | null
+  signedOffBy: number | null; signedOffAt: string | null; attachments: Attachment[]
 }
 export interface Money { total: number | null; paid: number; balance: number | null; status: PaymentStatus }
 /** Shared by milestones and agreements: negotiated in rounds until the other side accepts. */
@@ -43,7 +49,7 @@ export interface Negotiated {
 export interface Milestone extends Negotiated {
   amount: number; payeeUserId: number; payeeName: string | null
   stageId: number | null; stageCode: string | null; stageFloor: number | null; status: MilestoneStatus
-  requestedBy: number | null; money: Money | null
+  requestedBy: number | null; money: Money | null; attachments: Attachment[]
 }
 export interface Agreement extends Negotiated {
   partyUserId: number; partyName: string | null; status: AgreementStatus; updatedAt: string
@@ -66,6 +72,7 @@ export interface OrderLine {
   id: number; item: string; unit: string; quantity: number; rate: number | null; amount: number | null
   deliveredQty: number; deliveredOn: string | null; deliveryStatus: DeliveryStatus
   confirmedBy: number | null; confirmedAt: string | null; billNo: string | null; billDate: string | null
+  attachments: Attachment[]
 }
 export interface Order {
   id: number; supplierId: number; supplierName: string | null; supplierPhone: string; status: OrderStatus
@@ -116,23 +123,25 @@ export const session = {
 /** Fired when the backend says the token is no longer valid, so the app can show login. */
 export const SESSION_ENDED = 'ct:session-ended'
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Sends a JSON body, or a FormData body as multipart (the browser sets its boundary). */
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = {}
   const token = session.token()
   if (token) headers.Authorization = `Bearer ${token}`
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const multipart = body instanceof FormData
+  if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
 
   let res: Response
   try {
-    res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    res = await fetch(`/api${path}`, { method, headers, body: multipart ? body : body === undefined ? undefined : JSON.stringify(body) })
   } catch {
     throw new ApiError(0, 'NETWORK', 'Can’t reach the server. Check your connection and try again.')
   }
-  if (res.status === 204) return undefined as T
-  const text = await res.text()
-  const data = text ? JSON.parse(text) : undefined
-  if (res.ok) return data as T
+  if (res.ok) return res
 
+  const text = await res.text()
+  let data: { code?: string; detail?: string; errors?: string[] } | undefined
+  try { data = text ? JSON.parse(text) : undefined } catch { /* e.g. a proxy's HTML error page */ }
   if (res.status === 401 && token) {
     session.clear()
     window.dispatchEvent(new Event(SESSION_ENDED))
@@ -141,6 +150,20 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const details = (data?.errors ?? []) as string[]
   const message = details.length ? details.join('. ') : (data?.detail ?? 'Something went wrong. Try again.')
   throw new ApiError(res.status, data?.code ?? 'UNKNOWN', message)
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await send(method, path, body)
+  if (res.status === 204) return undefined as T
+  const text = await res.text()
+  return (text ? JSON.parse(text) : undefined) as T
+}
+
+/** One file as a multipart body. */
+function upload(file: Blob, name: string): FormData {
+  const form = new FormData()
+  form.append('file', file, name)
+  return form
 }
 
 const p = (projectId: number) => `/projects/${projectId}`
@@ -213,6 +236,17 @@ export const api = {
   checkDelivery: (id: number, orderId: number, lineId: number, ok: boolean) =>
     request<Order>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/${ok ? 'confirm' : 'dispute'}`),
   stock: (id: number) => request<Stock[]>('GET', `${p(id)}/stock`),
+
+  /** Delivery photo or dealer bill on an order line. */
+  addLineFile: (id: number, orderId: number, lineId: number, purpose: 'DELIVERY' | 'BILL', file: Blob, name: string) =>
+    request<Attachment>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/attachments?purpose=${purpose}`, upload(file, name)),
+  addStageFile: (id: number, stageId: number, file: Blob, name: string) =>
+    request<Attachment>('POST', `${p(id)}/stages/${stageId}/attachments`, upload(file, name)),
+  addMilestoneFile: (id: number, milestoneId: number, file: Blob, name: string) =>
+    request<Attachment>('POST', `${p(id)}/milestones/${milestoneId}/attachments`, upload(file, name)),
+  removeFile: (id: number, attachmentId: number) => request<void>('DELETE', `${p(id)}/attachments/${attachmentId}`),
+  /** The file's bytes; images can't use a plain <img src> because the API needs the token. */
+  file: (id: number, attachmentId: number) => send('GET', `${p(id)}/attachments/${attachmentId}/file`).then((r) => r.blob()),
 
   payments: (id: number, query?: ListQuery) => request<Page<Payment>>('GET', `${p(id)}/payments${qs(query)}`),
   recordPayment: (id: number, body: { orderId?: number; milestoneId?: number; amount: number; mode: string; kind: PaymentKind; paidOn?: string; reference?: string }) =>

@@ -1,6 +1,6 @@
 /**
- * One order, seen by the site team or by its supplier. Per line: delivered amount, bill, and the
- * check (confirm or dispute). The supplier accepts or turns down a new order and records deliveries;
+ * One order, seen by the site team or by its supplier. Per line: delivered amount, bill, the
+ * check (confirm or dispute), and photo proof of the delivery and the bill. The supplier accepts or turns down a new order and records deliveries;
  * the site team checks deliveries and records payments.
  */
 import { useState, type FormEvent } from 'react'
@@ -8,8 +8,10 @@ import { api, type Order, type OrderLine, type PaymentKind, type Role } from '..
 import { useAction, useLoad } from '../hooks'
 import { day, deliveryName, itemName, unitName, modeName, orderStatusName, paymentModes, paymentStatusName, qty, rupees, todayIso } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
+import { Attachments } from '../attachments'
+import { orderFilesOpen } from '../rules'
 
-export default function OrderDetail({ projectId, role, orderId }: { projectId: number; role: Role; me: number; orderId: number }) {
+export default function OrderDetail({ projectId, role, me, orderId }: { projectId: number; role: Role; me: number; orderId: number }) {
   const { data: order, error, reload } = useLoad(() => api.order(projectId, orderId), `order-${projectId}-${orderId}`)
   const action = useAction()
 
@@ -60,6 +62,16 @@ export default function OrderDetail({ projectId, role, orderId }: { projectId: n
                   <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.checkDelivery(projectId, order.id, l.id, false))}>Dispute</button>
                 </div>
               )}
+              {l.deliveredQty > 0 && <>
+                <Attachments projectId={projectId} me={me} title="Delivery photos" after={reload}
+                  files={l.attachments.filter((a) => a.purpose === 'DELIVERY')}
+                  open={orderFilesOpen(role, order, l, 'DELIVERY')} hint="Truck, bags or challan, as it arrived."
+                  add={(file, name) => api.addLineFile(projectId, order.id, l.id, 'DELIVERY', file, name)} />
+                <Attachments projectId={projectId} me={me} title="Bill" after={reload}
+                  files={l.attachments.filter((a) => a.purpose === 'BILL')}
+                  open={orderFilesOpen(role, order, l, 'BILL')} hint="Photo or PDF of the dealer’s bill."
+                  add={(file, name) => api.addLineFile(projectId, order.id, l.id, 'BILL', file, name)} />
+              </>}
               {open && role !== 'VIEWER' && l.deliveredQty < l.quantity && <Delivery projectId={projectId} order={order} line={l} onSaved={reload} />}
             </li>
           ))}

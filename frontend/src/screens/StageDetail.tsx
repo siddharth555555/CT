@@ -1,14 +1,16 @@
 /**
- * One stage: who does it, who checks it, its gates (sign-off, wait days) and linked payment terms.
+ * One stage: who does it, who checks it, its gates (sign-off, wait days), photos of the work and
+ * linked payment terms.
  * Buttons follow the backend rules; the backend still decides and its error is shown if it refuses.
  */
 import { api, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
 import { day, milestoneStatusName, roleName, rupees, stageName, todayIso } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
-import { readyOn } from '../rules'
+import { readyOn, stageFilesOpen } from '../rules'
+import { Attachments } from '../attachments'
 
-export default function StageDetail({ projectId, role, stageId }: { projectId: number; role: Role; me: number; stageId: number }) {
+export default function StageDetail({ projectId, role, me, stageId }: { projectId: number; role: Role; me: number; stageId: number }) {
   const { data, error, reload } = useLoad(
     () => Promise.all([api.stages(projectId), api.milestones(projectId, { size: 200 }).then((p) => p.items)]), `stage-${projectId}-${stageId}`)
   const action = useAction()
@@ -62,6 +64,15 @@ export default function StageDetail({ projectId, role, stageId }: { projectId: n
           )}
         </div>
         <ErrorText error={action.error} />
+      </section>
+
+      <section aria-labelledby="photos">
+        <h2 id="photos">Photos</h2>
+        {s.attachments.length === 0 && !stageFilesOpen(role, s) && <p className="muted">No photos.</p>}
+        <Attachments projectId={projectId} me={me} title={s.signoffRole ? 'Photos for the check' : 'Photos of the work'}
+          files={s.attachments} open={stageFilesOpen(role, s)} after={reload}
+          hint={s.signoffRole ? `Show the ${roleName[s.signoffRole].toLowerCase()} the work before it’s covered up.` : 'Show the work as it stands.'}
+          add={(file, name) => api.addStageFile(projectId, s.id, file, name)} />
       </section>
 
       <section aria-labelledby="pay">
