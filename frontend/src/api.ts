@@ -183,6 +183,12 @@ export const session = {
 /** Fired when the backend says the token is no longer valid, so the app can show login. */
 export const SESSION_ENDED = 'ct:session-ended'
 
+/**
+ * Where the backend lives. Empty in dev: /api goes through the Vite proxy. The hosted build sets
+ * VITE_API_URL to the backend's public URL (that origin must be in the backend's APP_CORS_ORIGINS).
+ */
+const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '') || '/api'
+
 /** Sends a JSON body, or a FormData body as multipart (the browser sets its boundary). */
 async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = {}
@@ -193,7 +199,7 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
 
   let res: Response
   try {
-    res = await fetch(`/api${path}`, { method, headers, body: multipart ? body : body === undefined ? undefined : JSON.stringify(body) })
+    res = await fetch(`${API_BASE}${path}`, { method, headers, body: multipart ? body : body === undefined ? undefined : JSON.stringify(body) })
   } catch {
     throw new ApiError(0, 'NETWORK', 'Can’t reach the server. Check your connection and try again.')
   }
