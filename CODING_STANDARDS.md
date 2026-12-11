@@ -51,6 +51,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **"Who" rules go in the service.** A permission says what a role may do in general. Rules about which person may act on one record (the stage's own role, the milestone's payee, the side that didn't propose) are checked in the service and fail with `ACCESS_DENIED`.
 - **Permissions in code, mapping in config.** Code checks a `Permission`; which `Role` has it lives in `app_config`.
 - **Suppliers are not members.** Only the `SUPPLIER` role applies to them, and it has no `VIEW_PROJECT`.
+- **Files only through the API.** Uploaded files are never on a public URL; the bucket stays private and every download checks project access. Check a file's type from its bytes, never its name or the browser's content type.
 
 ## 6. Error handling
 
