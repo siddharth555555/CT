@@ -7,7 +7,7 @@ import jakarta.validation.constraints.Size;
 
 /**
  * @param phone any common Indian mobile format; normalised to +91XXXXXXXXXX
- * @param otp   4 to 8 digits (for now, the dummy OTP from app_config)
+ * @param otp   4 to 8 digits, the code sent by POST /auth/otp/send
  * @param name  optional; saved on first login only
  */
 public record LoginRequest(

@@ -42,6 +42,13 @@ public class ConfigService {
     static final String DOCUMENT_MAX_MB = "document.max-mb";
     static final String DAILY_LOG_EDIT_DAYS = "daily-log.edit-days";
     static final String ALERTS_UNCONFIRMED_DAYS = "alerts.unconfirmed-days";
+    static final String OTP_LENGTH = "otp.length";
+    static final String OTP_EXPIRY_MINUTES = "otp.expiry-minutes";
+    static final String OTP_RESEND_SECONDS = "otp.resend-seconds";
+    static final String OTP_MAX_SENDS_PER_HOUR = "otp.max-sends-per-hour";
+    static final String OTP_MAX_ATTEMPTS = "otp.max-attempts";
+    static final String OTP_MAX_SENDS_PER_IP_HOUR = "otp.max-sends-per-ip-hour";
+    static final String OTP_MAX_SENDS_PER_HOUR_ALL = "otp.max-sends-per-hour-all";
 
     /** File types the app can recognise from their bytes; attachment.types must be a subset. */
     public static final Set<String> KNOWN_FILE_TYPES =
@@ -75,7 +82,7 @@ public class ConfigService {
         log.info("app_config is valid ({} rows)", rows.size());
     }
 
-    /** The fixed OTP accepted at login until a real OTP provider is added. */
+    /** The fixed code accepted at login when the dummy OTP provider is active (dev and tests). */
     public String dummyOtp() {
         String otp = required(DUMMY_OTP);
         if (otp.isBlank()) {
@@ -190,6 +197,41 @@ public class ConfigService {
         return intIn(ALERTS_UNCONFIRMED_DAYS, required(ALERTS_UNCONFIRMED_DAYS), 1, 30);
     }
 
+    /** Digits in a login code sent by SMS. */
+    public int otpLength() {
+        return intIn(OTP_LENGTH, required(OTP_LENGTH), 4, 8);
+    }
+
+    /** Minutes a login code stays valid. */
+    public int otpExpiryMinutes() {
+        return intIn(OTP_EXPIRY_MINUTES, required(OTP_EXPIRY_MINUTES), 1, 60);
+    }
+
+    /** Seconds before the same phone can ask for another code. */
+    public int otpResendSeconds() {
+        return intIn(OTP_RESEND_SECONDS, required(OTP_RESEND_SECONDS), 0, 600);
+    }
+
+    /** Codes one phone can ask for in an hour. */
+    public int otpMaxSendsPerHour() {
+        return intIn(OTP_MAX_SENDS_PER_HOUR, required(OTP_MAX_SENDS_PER_HOUR), 1, 100);
+    }
+
+    /** Wrong codes allowed before the current code is locked. */
+    public int otpMaxAttempts() {
+        return intIn(OTP_MAX_ATTEMPTS, required(OTP_MAX_ATTEMPTS), 1, 20);
+    }
+
+    /** Codes one IP address can ask for in an hour. */
+    public int otpMaxSendsPerIpHour() {
+        return intIn(OTP_MAX_SENDS_PER_IP_HOUR, required(OTP_MAX_SENDS_PER_IP_HOUR), 1, 100_000);
+    }
+
+    /** Codes the whole app can send in an hour. */
+    public int otpMaxSendsPerHourAll() {
+        return intIn(OTP_MAX_SENDS_PER_HOUR_ALL, required(OTP_MAX_SENDS_PER_HOUR_ALL), 1, 1_000_000);
+    }
+
     /**
      * Checks a full set of config rows and returns every problem found (empty if valid).
      */
@@ -242,6 +284,13 @@ public class ConfigService {
         checkInt(rows, DOCUMENT_MAX_MB, 1, ATTACHMENT_MB_CEILING, errors);
         checkInt(rows, DAILY_LOG_EDIT_DAYS, 0, 7, errors);
         checkInt(rows, ALERTS_UNCONFIRMED_DAYS, 1, 30, errors);
+        checkInt(rows, OTP_LENGTH, 4, 8, errors);
+        checkInt(rows, OTP_EXPIRY_MINUTES, 1, 60, errors);
+        checkInt(rows, OTP_RESEND_SECONDS, 0, 600, errors);
+        checkInt(rows, OTP_MAX_SENDS_PER_HOUR, 1, 100, errors);
+        checkInt(rows, OTP_MAX_ATTEMPTS, 1, 20, errors);
+        checkInt(rows, OTP_MAX_SENDS_PER_IP_HOUR, 1, 100_000, errors);
+        checkInt(rows, OTP_MAX_SENDS_PER_HOUR_ALL, 1, 1_000_000, errors);
 
         for (Map.Entry<String, String> row : rows.entrySet()) {
             if (!row.getKey().startsWith(ROLE_PREFIX)) {

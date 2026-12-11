@@ -50,6 +50,8 @@ for _ in $(seq 1 60); do
 done
 curl -fs localhost:8080/health || { tail -30 target/local-app.log; fail "App didn't answer /health in 60s"; }
 echo
+curl -fs -X POST localhost:8080/auth/otp/send -H 'Content-Type: application/json' \
+  -d '{"phone":"9876543210"}' >/dev/null || fail "Send code call failed"
 LOGIN=$(curl -fs -X POST localhost:8080/auth/login -H 'Content-Type: application/json' \
   -d '{"phone":"9876543210","otp":"123456","name":"Local check"}') || fail "Login call failed"
 echo "$LOGIN" | grep -q '"token"' || fail "Login returned no token: $LOGIN"

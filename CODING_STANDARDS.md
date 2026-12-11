@@ -40,7 +40,8 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **No cache, no Redis** for now. Config is read live on every call, so an edit applies on the next request. **(owner rule)**
 - **Validate at startup.** Every key is checked in `ConfigService.validate`, and a bad row stops the app from starting. A new key must get a validation rule and a test.
 - **Fail safe at runtime.** An unknown permission grants nothing; it never grants everything.
-- **Secrets come from env vars** (`APP_JWT_SECRET`). Never commit them.
+- **Secrets come from env vars** (`APP_JWT_SECRET`, `MSGCENTRAL_AUTH_TOKEN`). Never commit them, and never paste them in chat.
+- **Outside services sit behind a small interface picked by an env var**, so the vendor can change with config plus one class: `FileStorage` (`APP_STORAGE_TYPE`), `OtpProvider` (`APP_OTP_PROVIDER`). The dev/test version needs no account; a production version that lacks its credentials stops startup.
 
 ## 5. Security & access
 
@@ -51,6 +52,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **"Who" rules go in the service.** A permission says what a role may do in general. Rules about which person may act on one record (the stage's own role, the milestone's payee, the side that didn't propose) are checked in the service and fail with `ACCESS_DENIED`.
 - **Permissions in code, mapping in config.** Code checks a `Permission`; which `Role` has it lives in `app_config`.
 - **Suppliers are not members.** Only the `SUPPLIER` role applies to them, and it has no `VIEW_PROJECT`.
+- **Public endpoints that cost money or can be guessed are rate limited.** Login codes have a resend wait, per-phone, per-IP and app-wide hourly caps, and a wrong-code limit, all in `app_config` (`otp.*`). Tests never call a paid API: they use the dummy provider or a mock server.
 - **Files only through the API.** Uploaded files are never on a public URL; the bucket stays private and every download checks project access. Check a file's type from its bytes, never its name or the browser's content type.
 - **Private rows stay hidden everywhere.** A row only its creator may see (an `ONLY_ME` vault document) is "not found" for everyone else, is left out of every list, and its audit detail names no content (e.g. "private document"), because the owner reads the history.
 

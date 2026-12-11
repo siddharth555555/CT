@@ -36,13 +36,45 @@ abstract class ApiTestSupport {
     @Autowired
     protected JdbcTemplate jdbc;
 
-    /** Logs in with the dummy OTP and returns the token. */
+    /** Sends a code and logs in with the dummy OTP; returns the token. */
     protected String login(String phone) throws Exception {
+        sendOtp(phone).andExpect(status().isOk());
         String body = mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginJson(phone, DUMMY_OTP, null)))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
+        clearOtp(phone);
         return JsonPath.read(body, "$.token");
+    }
+
+    /**
+     * POST /auth/otp/send from an IP of the phone's own, after clearing the phone's earlier sends, so tests
+     * that log the same phone in again don't hit the resend wait or the per-IP and app-wide limits.
+     */
+    protected ResultActions sendOtp(String phone) throws Exception {
+        clearOtp(phone);
+        return sendOtpRaw(phone, ipFor(phone));
+    }
+
+    /** POST /auth/otp/send with no clean-up, for tests of the limits themselves. */
+    protected ResultActions sendOtpRaw(String phone, String ip) throws Exception {
+        return mvc.perform(post("/auth/otp/send").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"phone\":\"" + phone + "\"}")
+                .with(request -> {
+                    request.setRemoteAddr(ip);
+                    return request;
+                }));
+    }
+
+    /** Forgets every code sent to a phone (any format), e.g. 9800000001 or +919800000001. */
+    protected void clearOtp(String phone) {
+        String digits = phone.replaceAll("[^0-9]", "");
+        jdbc.update("DELETE FROM otp_challenge WHERE phone = ?", "+91" + digits.substring(digits.length() - 10));
+    }
+
+    private static String ipFor(String phone) {
+        int hash = phone.hashCode();
+        return "10." + ((hash >> 16) & 0xFF) + "." + ((hash >> 8) & 0xFF) + "." + (hash & 0xFF);
     }
 
     /** Creates a project as the given user (who becomes OWNER) and returns its id. */

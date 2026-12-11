@@ -37,6 +37,7 @@ public enum ErrorCode {
     UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "Login required"),
     INVALID_TOKEN(HttpStatus.UNAUTHORIZED, "Login token is invalid, expired or revoked; please log in again"),
     INVALID_OTP(HttpStatus.UNAUTHORIZED, "Invalid OTP"),
+    OTP_EXPIRED(HttpStatus.UNAUTHORIZED, "No valid code for this number; send a new one"),
     USER_NOT_FOUND(HttpStatus.UNAUTHORIZED, "This account no longer exists"),
 
     // 403 Forbidden
@@ -90,7 +91,13 @@ public enum ErrorCode {
     DATA_CONFLICT(HttpStatus.CONFLICT, "This conflicts with existing data"),
     CONCURRENT_UPDATE(HttpStatus.CONFLICT, "This was changed by someone else; reload and try again"),
 
-    // 500
+    // 429 Too Many Requests
+    OTP_RESEND_TOO_SOON(HttpStatus.TOO_MANY_REQUESTS, "Please wait a minute before asking for another code"),
+    OTP_LIMIT_REACHED(HttpStatus.TOO_MANY_REQUESTS, "Too many codes asked for; please try again later"),
+    OTP_TOO_MANY_ATTEMPTS(HttpStatus.TOO_MANY_REQUESTS, "Too many wrong codes; send a new one"),
+
+    // 500 / 502
+    OTP_SEND_FAILED(HttpStatus.BAD_GATEWAY, "Couldn't send or check the code right now; please try again"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Something went wrong; please try again");
 
     private final HttpStatus status;
