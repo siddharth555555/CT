@@ -19,6 +19,11 @@ export function orderFilesOpen(role: Role, order: Order, line: OrderLine, purpos
   return purpose === 'BILL' || line.deliveryStatus !== 'CONFIRMED'
 }
 
+/** Roles that keep the daily "used today" log (LOG_WORK in the backend config). */
+export function canLogWork(role: Role): boolean {
+  return role === 'CONTRACTOR'
+}
+
 /** Stage photos: the owner, the stage's own role or its checker, until the stage is done. */
 export function stageFilesOpen(role: Role, s: Stage): boolean {
   return s.status !== 'DONE' && (role === 'OWNER' || role === s.role || role === s.signoffRole)

@@ -37,6 +37,8 @@ public class ConfigService {
     static final String ATTACHMENT_TYPES = "attachment.types";
     static final String ATTACHMENT_MAX_MB = "attachment.max-mb";
     static final String ATTACHMENT_MAX_PER_ITEM = "attachment.max-per-item";
+    static final String DAILY_LOG_EDIT_DAYS = "daily-log.edit-days";
+    static final String ALERTS_UNCONFIRMED_DAYS = "alerts.unconfirmed-days";
 
     /** File types the app can recognise from their bytes; attachment.types must be a subset. */
     public static final Set<String> KNOWN_FILE_TYPES =
@@ -150,6 +152,16 @@ public class ConfigService {
         return intIn(ATTACHMENT_MAX_PER_ITEM, required(ATTACHMENT_MAX_PER_ITEM), 1, 100);
     }
 
+    /** How many past days a daily log can still be saved (0 = today only). */
+    public int dailyLogEditDays() {
+        return intIn(DAILY_LOG_EDIT_DAYS, required(DAILY_LOG_EDIT_DAYS), 0, 7);
+    }
+
+    /** Days a recorded delivery may wait for the site's check before it becomes an alert. */
+    public int alertsUnconfirmedDays() {
+        return intIn(ALERTS_UNCONFIRMED_DAYS, required(ALERTS_UNCONFIRMED_DAYS), 1, 30);
+    }
+
     /**
      * Checks a full set of config rows and returns every problem found (empty if valid).
      */
@@ -199,6 +211,8 @@ public class ConfigService {
         }
         checkInt(rows, ATTACHMENT_MAX_MB, 1, ATTACHMENT_MB_CEILING, errors);
         checkInt(rows, ATTACHMENT_MAX_PER_ITEM, 1, 100, errors);
+        checkInt(rows, DAILY_LOG_EDIT_DAYS, 0, 7, errors);
+        checkInt(rows, ALERTS_UNCONFIRMED_DAYS, 1, 30, errors);
 
         for (Map.Entry<String, String> row : rows.entrySet()) {
             if (!row.getKey().startsWith(ROLE_PREFIX)) {

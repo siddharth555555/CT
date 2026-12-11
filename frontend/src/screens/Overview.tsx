@@ -5,9 +5,9 @@
 import { useState, type FormEvent } from 'react'
 import { api, type Page as ApiPage, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
-import { day, itemName, memberRoles, unitName, modeName, milestoneStatusName, qty, roleName, rupees, stageName } from '../format'
-import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs } from '../ui'
-import { needsFor, readyOn } from '../rules'
+import { day, itemName, memberRoles, modeName, milestoneStatusName, roleName, rupees, stageName } from '../format'
+import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs, StockTable } from '../ui'
+import { canLogWork, needsFor, readyOn } from '../rules'
 
 interface Ctx { projectId: number; role: Role; me: number }
 
@@ -61,6 +61,10 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
         </div>
       )}
 
+      {project.status === 'ACTIVE' && canLogWork(role) && (
+        <a className="btn log-link" href={`#/p/${projectId}/log`}>Log material used today</a>
+      )}
+
       <div className="wide-row">
         <section className="panel grow" aria-label="Building progress by floor">
           <BuildingSection projectId={projectId} stages={stages} />
@@ -95,18 +99,7 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
       <div className="wide-row desk-only">
         <section aria-labelledby="stock">
           <h2 id="stock">Stock on site</h2>
-          {stock.length === 0 ? <p className="muted">Nothing ordered yet.</p> : (
-            <div className="table-box">
-              <table className="t num">
-                <thead><tr><th scope="col">Item</th><th scope="col" className="r">Ordered</th><th scope="col" className="r">Delivered</th><th scope="col" className="r">Checked</th></tr></thead>
-                <tbody>
-                  {stock.map((s) => (
-                    <tr key={`${s.item}-${s.unit}`}><td>{itemName(s.item)}</td><td className="r">{qty(s.ordered)} {unitName(s.unit)}</td><td className="r">{qty(s.delivered)}</td><td className="r">{qty(s.confirmed)}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <StockTable stock={stock} />
         </section>
         <section aria-labelledby="terms">
           <h2 id="terms">Payment terms</h2>

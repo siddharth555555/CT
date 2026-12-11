@@ -10,7 +10,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 
 /**
- * A photo or PDF attached to an order line, a stage or a milestone. The bytes live in {@link FileStorage}
+ * A photo or PDF attached to an order line, a stage, a milestone or a daily log. The bytes live in {@link FileStorage}
  * under {@link #storageKey}; this row records who attached what to which item.
  *
  * <p>Targets are kept as plain ids (foreign keys in the DB): attachments are always read by target, so
@@ -36,6 +36,9 @@ public class Attachment extends BaseEntity {
     @Column(name = "milestone_id", updatable = false)
     private Long milestoneId;
 
+    @Column(name = "daily_log_id", updatable = false)
+    private Long dailyLogId;
+
     @Column(name = "file_name", nullable = false, updatable = false, length = 200)
     private String fileName;
 
@@ -55,7 +58,7 @@ public class Attachment extends BaseEntity {
         // for JPA
     }
 
-    /** @param targetId the order line, stage or milestone id, as the purpose requires */
+    /** @param targetId the order line, stage, milestone or daily log id, as the purpose requires */
     Attachment(Long projectId, AttachmentPurpose purpose, Long targetId, String fileName, String contentType,
                long sizeBytes, String storageKey) {
         this.projectId = projectId;
@@ -64,6 +67,7 @@ public class Attachment extends BaseEntity {
             case DELIVERY, BILL -> this.orderLineId = targetId;
             case SIGN_OFF -> this.stageId = targetId;
             case PAYMENT_REQUEST -> this.milestoneId = targetId;
+            case DAILY_LOG -> this.dailyLogId = targetId;
         }
         this.fileName = fileName;
         this.contentType = contentType;
@@ -98,6 +102,10 @@ public class Attachment extends BaseEntity {
 
     public Long getMilestoneId() {
         return milestoneId;
+    }
+
+    public Long getDailyLogId() {
+        return dailyLogId;
     }
 
     public String getFileName() {

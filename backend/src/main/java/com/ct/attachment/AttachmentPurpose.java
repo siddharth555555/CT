@@ -2,7 +2,8 @@ package com.ct.attachment;
 
 /**
  * What an attachment proves, which also fixes what it hangs on: DELIVERY and BILL on an order line,
- * SIGN_OFF on a stage, PAYMENT_REQUEST on a milestone (enforced by a check constraint too).
+ * SIGN_OFF on a stage, PAYMENT_REQUEST on a milestone,
+ * DAILY_LOG on a day's site log (enforced by a check constraint too).
  */
 public enum AttachmentPurpose {
     /** Photo of material arriving on site (truck, bags, challan). */
@@ -12,5 +13,7 @@ public enum AttachmentPurpose {
     /** Photos of a stage's work, e.g. reinforcement before the engineer signs off a pour. */
     SIGN_OFF,
     /** Proof of the work behind a milestone payment request. */
-    PAYMENT_REQUEST
+    PAYMENT_REQUEST,
+    /** Site photos for a day's "used today" log. */
+    DAILY_LOG
 }

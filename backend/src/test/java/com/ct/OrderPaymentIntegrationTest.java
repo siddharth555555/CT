@@ -206,31 +206,6 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
                 .andExpect(code("INVALID_PAYMENT_TARGET"));
     }
 
-    private ResultActions placeOrder(String token, long projectId, String json) throws Exception {
-        return mvc.perform(post("/projects/{id}/orders", projectId).header("Authorization", bearer(token))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(json));
-    }
-
-    private ResultActions orderAction(String token, long projectId, long orderId, String action) throws Exception {
-        return mvc.perform(post("/projects/{id}/orders/{oid}/" + action, projectId, orderId)
-                .header("Authorization", bearer(token)));
-    }
-
-    private ResultActions deliver(String token, long projectId, long orderId, long lineId, String json)
-            throws Exception {
-        return mvc.perform(post("/projects/{id}/orders/{oid}/lines/{lid}/delivery", projectId, orderId, lineId)
-                .header("Authorization", bearer(token))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(json));
-    }
-
-    private ResultActions lineAction(String token, long projectId, long orderId, long lineId, String action)
-            throws Exception {
-        return mvc.perform(post("/projects/{id}/orders/{oid}/lines/{lid}/" + action, projectId, orderId, lineId)
-                .header("Authorization", bearer(token)));
-    }
-
     private ResultActions pay(String token, long projectId, String json) throws Exception {
         return mvc.perform(post("/projects/{id}/payments", projectId).header("Authorization", bearer(token))
                 .contentType(MediaType.APPLICATION_JSON)

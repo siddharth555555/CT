@@ -1,11 +1,11 @@
-/** Stock on site (from order lines), then orders filtered and paged on the server, and a form to place one. */
+/** Stock on site (order lines minus the daily log), then orders filtered and paged on the server, and a form to place one. */
 import { useState, type FormEvent } from 'react'
 import { api, type OrderStatus, type ProjectSupplier, type Role } from '../api'
 import { go, useAction, useLoad, usePaged } from '../hooks'
 import { FilterBar, MoreButton } from '../filters'
 import { filterKey, listQuery, type FilterSpec } from '../listing'
 import { itemName, orderStatusName, unitName, units, qty, rupees } from '../format'
-import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
+import { ErrorText, Loading, Page, ProjectTabs, StockTable } from '../ui'
 
 const statuses: OrderStatus[] = ['PLACED', 'ACCEPTED', 'PARTLY_DELIVERED', 'DELIVERED', 'REJECTED', 'CANCELLED']
 
@@ -32,18 +32,7 @@ export default function Orders({ projectId, role, query }: { projectId: number; 
       tabs={<ProjectTabs projectId={projectId} current="orders" />}>
       <section aria-labelledby="stock">
         <h2 id="stock">Stock</h2>
-        {stock.length === 0 ? <p className="muted">Nothing ordered yet.</p> : (
-          <div className="table-box">
-            <table className="t num">
-              <thead><tr><th scope="col">Item</th><th scope="col" className="r">Ordered</th><th scope="col" className="r">Delivered</th><th scope="col" className="r">Checked</th></tr></thead>
-              <tbody>
-                {stock.map((s) => (
-                  <tr key={`${s.item}-${s.unit}`}><td>{itemName(s.item)}</td><td className="r">{qty(s.ordered)} {unitName(s.unit)}</td><td className="r">{qty(s.delivered)}</td><td className="r">{qty(s.confirmed)}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <StockTable stock={stock} />
       </section>
 
       <section aria-labelledby="orders">
