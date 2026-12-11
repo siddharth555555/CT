@@ -31,6 +31,7 @@ public enum ErrorCode {
     DAILY_LOG_EMPTY(HttpStatus.BAD_REQUEST, "Add at least one item used or a note"),
     INVALID_DOCUMENT_CATEGORY(HttpStatus.BAD_REQUEST, "Category is not in the allowed list"),
     INVALID_LOCATION(HttpStatus.BAD_REQUEST, "Give both latitude and longitude, or neither"),
+    PLAN_SOURCE_REQUIRED(HttpStatus.BAD_REQUEST, "Name the template (planTemplate) or the site to copy (planFromProjectId)"),
     INVALID_STAGE_ROLE(HttpStatus.BAD_REQUEST, "A stage's work and sign-off need a working role, not a viewer or supplier"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
@@ -58,6 +59,7 @@ public enum ErrorCode {
     DELIVERY_NOT_FOUND(HttpStatus.NOT_FOUND, "Delivery not found"),
     ATTACHMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Attachment not found"),
     DAILY_LOG_NOT_FOUND(HttpStatus.NOT_FOUND, "Nothing was logged for this day"),
+    TEMPLATE_NOT_FOUND(HttpStatus.NOT_FOUND, "No stage template with this name"),
 
     // 405 / 413 / 415
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "This HTTP method is not supported here"),
@@ -84,6 +86,7 @@ public enum ErrorCode {
     STAGE_HAS_PROGRESS(HttpStatus.CONFLICT, "This stage has started; set it back to not started before removing it"),
     STAGE_HAS_PAYMENT(HttpStatus.CONFLICT, "A payment term is tied to this stage; change or close it first"),
     STAGE_AFTER_HANDOVER(HttpStatus.CONFLICT, "Handover must stay the last stage"),
+    TEMPLATE_EXISTS(HttpStatus.CONFLICT, "You already have a stage template with this name"),
     INVALID_ORDER_STATE(HttpStatus.CONFLICT, "This order can't do that in its current state"),
     INVALID_DELIVERY_STATE(HttpStatus.CONFLICT, "This delivery can't do that in its current state"),
     TRUCK_PHOTO_REQUIRED(HttpStatus.CONFLICT, "Add a photo of the truck before confirming it"),

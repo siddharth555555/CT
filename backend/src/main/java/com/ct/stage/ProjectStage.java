@@ -94,6 +94,8 @@ public class ProjectStage extends BaseEntity {
         this.project = project;
         this.phase = template.getPhase();
         this.stageCode = template.getStageCode();
+        this.name = template.getName();
+        this.status = template.isSkipped() ? StageStatus.SKIPPED : StageStatus.NOT_STARTED;
         this.floor = floor;
         this.seq = seq;
         this.role = template.getRole();

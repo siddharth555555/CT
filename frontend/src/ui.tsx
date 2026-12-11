@@ -126,13 +126,18 @@ export function BuildingSection({ projectId, stages }: { projectId: number; stag
           </div>
         ))}
       </div>
-      <ul className="legend">
-        <li><i style={{ background: '#64748B' }} />Planning done</li>
-        <li><i style={{ background: 'var(--navy)' }} />Built</li>
-        <li><i style={{ background: 'repeating-linear-gradient(135deg,#FCA311 0 3px,#FDB843 3px 6px)' }} />In progress</li>
-        <li><i style={{ background: 'var(--empty)', border: '1px solid #D5DAE1' }} />Not started</li>
-      </ul>
+      <Legend items={[['slate', 'Planning done'], ['navy', 'Built'], ['stripes', 'In progress'], ['empty', 'Not started']]} />
     </>
+  )
+}
+
+/** What a colour means on this screen. Swatches use the shared tints, so a legend always matches the marks it explains. */
+export type Swatch = 'good' | 'going' | 'wait' | 'empty' | 'navy' | 'amber' | 'slate' | 'stripes' | 'rust'
+export function Legend({ items, label = 'Colour key' }: { items: [Swatch, string][]; label?: string }) {
+  return (
+    <ul className="legend" aria-label={label}>
+      {items.map(([swatch, text]) => <li key={text}><i className={`sw-${swatch}`} aria-hidden="true" />{text}</li>)}
+    </ul>
   )
 }
 
@@ -159,6 +164,7 @@ export function NeedsList({ needs }: { needs: Need[] }) {
 export function StockBars({ stock, perDay }: { stock: Stock[]; perDay?: Map<string, number> }) {
   if (stock.length === 0) return <p className="muted">Nothing ordered or used yet.</p>
   return (
+    <>
     <ul className="list plain">
       {stock.map((s) => {
         const rate = perDay?.get(`${s.item}|${s.unit}`) ?? 0
@@ -182,5 +188,7 @@ export function StockBars({ stock, perDay }: { stock: Stock[]; perDay?: Map<stri
         )
       })}
     </ul>
+    <Legend items={[['navy', 'Share of what came that is used'], ['amber', 'Running low (3 days or less)']]} />
+    </>
   )
 }

@@ -10,10 +10,12 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
 
 /**
- * One stage of the standard plan for a project type (seeded by migration, edited in the DB).
+ * One stage of a plan template: either the standard plan for a project type (no owner; seeded by migration,
+ * read-only in the app) or a person's own template, named {@link #templateName}, saved from one of their sites.
  *
  * <p>Templates sharing a {@link #floorCycle} repeat once per floor, interleaved by floor
- * (COLUMNS, SLAB on floor 0, then COLUMNS, SLAB on floor 1...). Read-only in the app.
+ * (COLUMNS, SLAB on floor 0, then COLUMNS, SLAB on floor 1...). A {@link #skipped} row becomes a SKIPPED stage.
+ * Rows built in memory (not saved) describe the plan a site already has, to add or drop floors from it.
  */
 @Entity
 @Table(name = "stage_template")
@@ -51,8 +53,45 @@ public class StageTemplate extends BaseEntity {
     @Column(name = "wait_days", nullable = false)
     private int waitDays;
 
+    /** Whose template this is; null = the standard plan. */
+    @Column(name = "owner_user_id")
+    private Long ownerUserId;
+
+    /** The owner's name for the template; null for the standard plan. */
+    @Column(name = "template_name", length = 80)
+    private String templateName;
+
+    /** The stage's own name (added or renamed stages); null = the standard name for its code. */
+    @Column(name = "name", length = 80)
+    private String name;
+
+    /** The stage was removed on the site this came from; a new site gets it as SKIPPED. */
+    @Column(name = "skipped", nullable = false)
+    private boolean skipped;
+
     protected StageTemplate() {
         // for JPA
+    }
+
+    /** A row of a plan: saved as someone's template when {@code ownerUserId} is set, else only used in memory. */
+    StageTemplate(ProjectType projectType, ProjectStage stage, int seq, Integer floorCycle, Long ownerUserId,
+                  String templateName) {
+        this.projectType = projectType;
+        this.phase = stage.getPhase();
+        this.stageCode = stage.getStageCode();
+        this.name = stage.getName();
+        this.seq = seq;
+        this.floorCycle = floorCycle;
+        this.role = stage.getRole();
+        this.signoffRole = stage.getSignoffRole();
+        this.waitDays = stage.getWaitDays();
+        this.skipped = stage.getStatus() == StageStatus.SKIPPED;
+        this.ownerUserId = ownerUserId;
+        this.templateName = templateName;
+    }
+
+    void rename(String newName) {
+        this.templateName = newName;
     }
 
     public StagePhase getPhase() {
@@ -61,6 +100,22 @@ public class StageTemplate extends BaseEntity {
 
     public String getStageCode() {
         return stageCode;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public boolean isSkipped() {
+        return skipped;
+    }
+
+    public ProjectType getProjectType() {
+        return projectType;
+    }
+
+    public String getTemplateName() {
+        return templateName;
     }
 
     public Integer getFloorCycle() {

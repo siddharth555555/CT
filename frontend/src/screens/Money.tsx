@@ -9,7 +9,7 @@ import { go, useAction, useLoad, usePaged } from '../hooks'
 import { agreementStatusName, day, milestoneStatusName, modeName, paymentModes, rupees, stageName } from '../format'
 import { FilterBar, MoreButton } from '../filters'
 import { filterKey, listQuery, type FilterSpec } from '../listing'
-import { ErrorText, Page, ProjectTabs } from '../ui'
+import { ErrorText, Legend, Page, ProjectTabs } from '../ui'
 import { turnOf, inPlan } from '../rules'
 import { Select } from '../shell'
 
@@ -197,6 +197,7 @@ function TermsList({ projectId, role, me, query, members, stages }: Ctx & { memb
       <ul className="timeline card" style={{ display: 'block' }}>
         {list.items.map((m) => <TermsRow key={m.id} m={m} projectId={projectId} me={me} role={role} />)}
       </ul>
+      {list.items.length > 0 && <Legend items={[['good', 'Paid'], ['amber', 'Payment asked for'], ['navy', 'Approved, to pay'], ['empty', 'Being agreed or agreed']]} />}
       <MoreButton shown={list.items.length} total={list.total} loading={list.loading} onMore={list.loadMore} />
       {role !== 'VIEWER' && role !== 'SUPPLIER' && <ProposeTerms projectId={projectId} me={me} role={role} members={members} stages={stages} />}
     </section>

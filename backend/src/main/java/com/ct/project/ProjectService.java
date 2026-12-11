@@ -87,7 +87,9 @@ public class ProjectService {
             me.makeSiteLead();
         }
         members.save(me);
-        stageService.syncPlan(project);
+        String planName = stageService.buildPlan(project, request.planSource(), request.planTemplate(),
+                request.planFromProjectId());
+        project.setPlanName(planName.length() > 120 ? planName.substring(0, 120) : planName);
         audit.record(project.getId(), AuditTarget.PROJECT, project.getId(), AuditAction.CREATED,
                 project.getName() + (role == Role.CONTRACTOR ? ", set up by the contractor" : ""));
         if (role == Role.CONTRACTOR && Text.trimToNull(request.ownerPhone()) != null) {
@@ -113,8 +115,9 @@ public class ProjectService {
     public ProjectDetailResponse updateDetails(Long projectId, ProjectRequest request) {
         Project project = projects.getOrThrow(projectId);
         List<Object> before = snapshot(project);
+        ProjectType typeBefore = project.getProjectType();
         applyDetails(project, request);
-        stageService.syncPlan(project);
+        stageService.syncPlan(project, typeBefore != project.getProjectType());
         List<Object> after = snapshot(project);
         Changes changes = new Changes();
         for (int i = 0; i < DETAIL_FIELDS.size(); i++) {

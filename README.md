@@ -92,13 +92,15 @@ for `otp.expiry-minutes` (10, else `OTP_EXPIRED`), with `otp.max-attempts` wrong
 | --- | --- |
 | `GET /health`, `POST /auth/otp/send`, `POST /auth/signup`, `POST /auth/login` | Public |
 | `POST /auth/logout-all`, `GET /me`, `PUT /me` (own name) | Any logged-in user |
-| `POST /projects`, `GET /projects` | Any logged-in user. The creator becomes OWNER, or with `myRole: CONTRACTOR` the contractor and site lead (`siteLead`), with the owner invited by `ownerPhone` if given |
+| `POST /projects`, `GET /projects` | Any logged-in user. The creator becomes OWNER, or with `myRole: CONTRACTOR` the contractor and site lead (`siteLead`), with the owner invited by `ownerPhone` if given. Stage plan from `planSource`: `STANDARD` (default), `TEMPLATE` + `planTemplate` (one of the caller's templates, `TEMPLATE_NOT_FOUND`), `SITE` + `planFromProjectId` (a copy of a site the caller is on, else `PROJECT_NOT_FOUND`), `EMPTY` (only HANDOVER); missing name or site = `PLAN_SOURCE_REQUIRED`. The response's `planName` says which ("Standard", the template's name, "Copy of <site>", "Empty") |
 | `GET /projects/{id}` | Members with `VIEW_PROJECT`: full details + attributes |
 | `PUT /projects/{id}` | Members with `EDIT_PROJECT` (OWNER, site lead): replaces all details |
 | `GET /projects/{id}/members` | Members with `VIEW_PROJECT`; `joined` is false until the person logs in once (invited) |
 | `POST /projects/{id}/members`, `DELETE /projects/{id}/members/{memberId}` | Members with `MANAGE_MEMBERS` (OWNER, site lead). Only an owner adds or removes an owner (unless the site has none yet) or removes the site lead |
 | `GET /projects/{id}/suppliers` | Members with `VIEW_PROJECT` |
 | `POST /projects/{id}/suppliers`, `DELETE /projects/{id}/suppliers/{supplierId}` | Members with `MANAGE_SUPPLIERS` (OWNER, CONTRACTOR); family viewers, architects, engineers and supervisors only see suppliers |
+| `GET /me/stage-templates` | Any logged-in user: their own stage templates `{name, projectType, stages}` |
+| `PUT /me/stage-templates/{name}`, `DELETE ...` | Rename (`{name}`, `TEMPLATE_EXISTS` if taken) or delete one of your templates; sites built from it don't change |
 | `GET /me/supplier` | A logged-in supplier: their projects (name only) and all items merged |
 | `POST /projects/{id}/start` | `START_PROJECT` (OWNER, ENGINEER, SUPERVISOR, CONTRACTOR): site work begins, ACTIVE |
 | `GET /projects/{id}/stages` | `VIEW_PROJECT`: the plan (exists from project creation) |
@@ -108,6 +110,7 @@ for `otp.expiry-minutes` (10, else `OTP_EXPIRED`), with `otp.max-attempts` wrong
 | `POST .../stages` | `EDIT_PROJECT` (owner or site lead): add a stage of the site's own. Body `{name, role, signoffRole?, waitDays, floor?, afterStageId?}`; code `CUSTOM_<n>`, phase of the stage before it. Not after HANDOVER (`STAGE_AFTER_HANDOVER`); role and sign-off role not VIEWER or SUPPLIER (`INVALID_STAGE_ROLE`) |
 | `PUT .../stages/{stageId}/details` | `EDIT_PROJECT`: name, role, sign-off role, wait days (same body). A DONE stage only takes a new name (`INVALID_STAGE_STATE`); a new sign-off role clears a sign-off already given |
 | `DELETE .../stages/{stageId}` | `EDIT_PROJECT`: remove from this site's plan = status SKIPPED (nothing deleted). Only NOT_STARTED (`STAGE_HAS_PROGRESS`), not HANDOVER, not while a payment term other than declined / withdrawn is tied to it (`STAGE_HAS_PAYMENT`). Skipped stages take no status change, photos or new payment terms |
+| `POST .../stages/save-as-template` | `EDIT_PROJECT`: save this site's plan as the caller's template `{name}` (201; `TEMPLATE_EXISTS` if the caller already has that name). Kept: once-per-site stages, per-floor stages from the ground floor (they repeat for the new site's floors), names, roles, checks, waits, order, removed stages (come in SKIPPED). Not kept: status, dates, sign-offs |
 | `POST .../stages/{stageId}/restore` | `EDIT_PROJECT`: SKIPPED back to NOT_STARTED |
 | `POST .../stages/{stageId}/move-up`, `/move-down` | `EDIT_PROJECT`: swap with the nearest stage that isn't skipped; HANDOVER stays last (`STAGE_AFTER_HANDOVER`) |
 | `POST /projects/{id}/milestones` | `PROPOSE_TERMS`: owner or the payee proposes (round 1) |
@@ -244,8 +247,9 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 - `project_member`: project, user, role, site_lead (set the site up as its contractor), removed_at (one row per person per project)
 - `supplier`: phone, name, user (null until they log in); shared across projects
 - `project_supplier`: project, supplier, removed_at; items in `project_supplier_item`
-- `stage_template`: the standard plan per project type (phase, code, order, floor cycle, role, sign-off role, wait days)
-- `project_stage`: project, phase, stage_code, name, floor, seq, role, sign-off role, wait days, status (NOT_STARTED / IN_PROGRESS / DONE / SKIPPED), dates, planned dates, signed off by/at. Built from `stage_template` when the project is created and follows `floors` / type, but keeps the site's own changes: added stages (`name` set, code `CUSTOM_<n>`), renames, skips and order
+- `stage_template`: the standard plan per project type (phase, code, order, floor cycle, role, sign-off role, wait days; `owner_user_id` NULL), and people's own saved templates (`owner_user_id` + `template_name`, plus the stage's `name` and `skipped`). Custom per-floor stages get floor cycles from 1000
+- `project.plan_name`: what the site's stage plan was set up from (shown on Stages)
+- `project_stage`: project, phase, stage_code, name, floor, seq, role, sign-off role, wait days, status (NOT_STARTED / IN_PROGRESS / DONE / SKIPPED), dates, planned dates, signed off by/at. Built when the project is created (standard plan, a template, a copy of a site, or empty) and follows `floors` / type, repeating the site's own ground-floor pattern (custom per-floor stages too), but keeps the site's own changes: added stages (`name` set, code `CUSTOM_<n>`), renames, skips and order
 - `milestone`: project, payee, stage (optional), title, amount, terms text, round_no, status, proposed / agreed / requested / decided by + at
 - `agreement`: project, party, title, terms text, amount (optional), round_no, status, proposed / agreed / decided by + at
 - `terms_round`: one row per round of a milestone OR an agreement: round_no, title, amount, stage, terms, note; `created_by` = who sent it
@@ -317,10 +321,10 @@ the site dropdown and every page of the site, and cards side by side.
 | Route | Screen | Backend calls |
 | --- | --- | --- |
 | (no login) | Log in (number, then SMS code) or Sign up (name, number, code), with a switch between them; an unknown number on Log in offers "Sign up with this number" and a joined number on Sign up offers "Log in"; an invited person with no name is asked for one once | `POST /auth/otp/send`, `/auth/login`, `/auth/signup`, `PUT /me` |
-| `#/` | Your sites as cards with a status; "New site" opens a sheet that asks contractor or owner first | `GET/POST /projects` |
+| `#/` | Your sites as cards with a status; "New site" opens a sheet that asks contractor or owner first, and where the stages come from (standard plan, one of my templates, copy another site, start empty) | `GET/POST /projects`, `GET /me/stage-templates` |
 | `#/p/:id` | Overview: two big buttons ("Log today's material" for the contractor, "Truck arrived" for roles that record trucks, which opens a sheet), building progress drawn by floor with the stage in progress, "Needs you" with alerts, "Today on site" (any day), money with a paid bar and four figures, people with initials and "Invited, not joined yet" plus a WhatsApp invite button; links to Documents and History | project, stages, milestones, orders, members, suppliers, payments, alerts, summary |
 | `#/p/:id/log?date=` | Daily log: a − / number / + stepper per item on site with what's left, a warning when the number is more than the stock, "something else", note, site photos; past days beside it on a laptop | daily-logs, stock, suppliers, attachments |
-| `#/p/:id/stages[/:stageId]` | Stage plan: progress bar, the stage in progress, one card per phase with status pills, "Not needed on this site" (skipped) with Bring back; owner or site lead: Add a stage (sheet) and Arrange or remove (move up / down, remove). One stage with its gates (sign-off, wait days), start / sign off / mark done, Edit stage / Remove from plan, photos for the check | `GET/PUT /stages`, `POST /sign-off`, add / details / remove / restore / move, attachments |
+| `#/p/:id/stages[/:stageId]` | Stage plan: progress bar, the stage in progress, one card per phase with status pills, "Not needed on this site" (skipped) with Bring back, "Set up from" the plan name, a colour key; owner or site lead: Add a stage (sheet), Arrange or remove (move up / down, remove), and Save as template (sheet that also renames or deletes your templates). One stage with its gates (sign-off, wait days), start / sign off / mark done, Edit stage / Remove from plan, photos for the check | `GET/PUT /stages`, `POST /sign-off`, add / details / remove / restore / move, attachments |
 | `#/p/:id/orders[/:orderId]` | Stock as bars with about how many days are left at the last week's use (from the daily log); "Truck arrived" sheet; orders with status pills; place an order; per line each truck with photos, where it was recorded, confirm (once it has a photo) / dispute / fix the count, and the owner's Reject on a confirmed truck; record a truck (adds the phone's location if allowed); bill details with amount and a "too high" warning, bill files; billed / paid / balance; record a payment | orders, stock, daily-logs, payments, attachments |
 | `#/p/:id/docs` | Document vault: search, category chips, older versions, dates; add a document (owner, contractor, architect, engineer) with "everyone" or "only me"; open, see versions, upload a new version, edit details, remove | documents, attachments |
 | `#/p/:id/history` | Owner only: every change with who and when; filter by kind of record, search, dates | history |
@@ -332,8 +336,8 @@ Code layout (`frontend/src`): `api.ts` (all endpoints and types, one error type 
 `format.ts` (₹ and date formats, names for codes), `rules.ts` (stage readiness, whose turn on terms, round diffs,
 "Needs you" with alerts), `hooks.ts` (route + URL query, load, paged load, action, the shell context: user, sites, open site), `filters.tsx` + `listing.ts` (the one filter
 bar: search, chips, dropdowns, date presets, sort; state kept in the URL), `terms.tsx` (round history, answer panel),
-`shell.tsx` (logo, line icons, the themed dropdown `Select`: a field that opens its choices in the bottom sheet instead of the phone's native picker; site dropdown, bottom sheet), `truck.tsx` ("Truck arrived" button and sheet), `stageForm.tsx` (add / edit a stage sheet),
-`ui.tsx` (page frame with the phone top bar, bottom tabs, building section, stock bars), `attachments.tsx` (photo strip, full view, camera and file
+`shell.tsx` (logo, line icons, the themed dropdown `Select`: a field that opens its choices in the bottom sheet instead of the phone's native picker; site dropdown, bottom sheet), `truck.tsx` ("Truck arrived" button and sheet), `stageForm.tsx` (add / edit a stage sheet), `templateSheet.tsx` (save as template, rename, delete),
+`ui.tsx` (page frame with the phone top bar, bottom tabs, building section, stock bars, `Legend`: the colour key shown wherever colour carries meaning), `attachments.tsx` (photo strip, full view, camera and file
 upload), `files.ts` (photos shrink to 1600 px JPEG in the browser before upload; files fetched with the token), `screens/` (one file per screen).
 Long lists (orders, payments, terms, agreements, documents) are filtered on the server; the stage plan (about 25 rows) in the browser.
 Skipped stages count nowhere (`inPlan` in `rules.ts`): not in progress, the building drawing or the stage pickers.

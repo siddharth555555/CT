@@ -241,7 +241,16 @@ p { margin: 0; }
 .block.planning-done { background: #64748B; border-color: #64748B; color: #fff; }
 .block.going { background: repeating-linear-gradient(135deg, var(--amber) 0 6px, #FDB843 6px 12px); border-color: #E89B0C; color: var(--navy); font-weight: 700; }
 .legend { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--slate); }
-.legend i { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; margin-right: 6px; }
+.legend i { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; margin-right: 6px; border-radius: 3px; }
+.legend .sw-good { background: var(--green-tint); border: 1px solid var(--green); }
+.legend .sw-going { background: var(--navy-tint); border: 1px solid var(--navy-2); }
+.legend .sw-wait { background: var(--rust-tint); border: 1px solid var(--rust); }
+.legend .sw-rust { background: var(--rust); }
+.legend .sw-empty { background: var(--empty); border: 1px solid #D5DAE1; }
+.legend .sw-navy { background: var(--navy); }
+.legend .sw-amber { background: var(--amber); }
+.legend .sw-slate { background: #64748B; }
+.legend .sw-stripes { background: repeating-linear-gradient(135deg, #FCA311 0 3px, #FDB843 3px 6px); }
 @media (min-width: 900px) { .block { min-height: 58px; } .block { min-height: 60px; font-size: 13px; } .floor { grid-template-columns: 84px 1fr; } }
 
 /* Tables (stock, payments, terms) scroll sideways on a narrow screen. */

@@ -5,6 +5,7 @@ import com.ct.project.ContractType;
 import com.ct.project.ProjectStatus;
 import com.ct.project.ProjectType;
 import com.ct.rbac.Role;
+import com.ct.stage.PlanSource;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
@@ -31,6 +32,11 @@ import java.util.Map;
  *                   the site lead. Ignored on update
  * @param ownerPhone create only, with myRole CONTRACTOR: the owner to invite (optional). Ignored otherwise
  * @param ownerName  create only: the owner's name, used if the phone is new
+ * @param planSource create only: where the stage plan comes from, STANDARD (default), TEMPLATE (one of the
+ *                   creator's saved templates, named by planTemplate), SITE (a copy of planFromProjectId's
+ *                   plan) or EMPTY (only HANDOVER). Ignored on update
+ * @param planTemplate      create only, with TEMPLATE: the template's name
+ * @param planFromProjectId create only, with SITE: a site the creator is on
  */
 public record ProjectRequest(
         @NotBlank
@@ -69,5 +75,13 @@ public record ProjectRequest(
         String ownerPhone,
 
         @Size(max = 120)
-        String ownerName) {
+        String ownerName,
+
+        PlanSource planSource,
+
+        @Size(max = 80)
+        String planTemplate,
+
+        @Positive
+        Long planFromProjectId) {
 }

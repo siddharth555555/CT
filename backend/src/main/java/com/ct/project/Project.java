@@ -62,6 +62,10 @@ public class Project extends BaseEntity {
     @Column(name = "target_end_date")
     private LocalDate targetEndDate;
 
+    /** What the stage plan was set up from: "Standard", a template's name, "Copy of <site>", "Empty". */
+    @Column(name = "plan_name", length = 120)
+    private String planName;
+
     @ElementCollection
     @CollectionTable(name = "project_attribute", joinColumns = @JoinColumn(name = "project_id"))
     @MapKeyColumn(name = "attr_key", length = 40)
@@ -129,6 +133,15 @@ public class Project extends BaseEntity {
         if (status == ProjectStatus.COMPLETED) {
             throw new ApiException(ErrorCode.PROJECT_COMPLETED);
         }
+    }
+
+    /** Records what the stage plan was set up from; set once, on creation. */
+    public void setPlanName(String planName) {
+        this.planName = planName;
+    }
+
+    public String getPlanName() {
+        return planName;
     }
 
     public String getName() {

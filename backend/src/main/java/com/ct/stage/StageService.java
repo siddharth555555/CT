@@ -13,11 +13,15 @@ import com.ct.milestone.MilestoneStatus;
 import com.ct.project.Project;
 import com.ct.project.ProjectRepository;
 import com.ct.project.ProjectStatus;
+import com.ct.project.ProjectType;
+import com.ct.rbac.Permission;
+import com.ct.common.Text;
 import com.ct.rbac.ProjectAccess;
 import com.ct.rbac.Role;
 import com.ct.security.CurrentUser;
 import com.ct.stage.dto.StagePlanRequest;
 import com.ct.stage.dto.StageRequest;
+import com.ct.stage.dto.StageTemplateSummary;
 import com.ct.stage.dto.StageResponse;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,25 +66,86 @@ public class StageService {
     }
 
     /**
-     * Makes the project's standard stages match its type's template and floor count: adds missing ones,
-     * deletes extra ones, keeps everything else. Used on create and on every details change.
+     * Builds a new site's stage plan from the chosen source and returns how to name it ("Standard", the
+     * template's name, "Copy of <site>", "Empty"). Per-floor stages repeat for the site's floors; stages the
+     * source had removed come in as SKIPPED.
      *
-     * <p>People's changes survive: stages they added stay, skipped stages stay skipped (and aren't
-     * re-added), and the current order is kept. A new standard stage goes right after the stage before it
-     * in the template (e.g. COLUMNS floor 2 after SLAB floor 1).
+     * @throws ApiException PLAN_SOURCE_REQUIRED without the template's name or the site to copy;
+     *                      TEMPLATE_NOT_FOUND; PROJECT_NOT_FOUND if the caller isn't on the site to copy
+     */
+    @Transactional
+    public String buildPlan(Project project, PlanSource source, String templateName, Long fromProjectId) {
+        PlanSource from = source == null ? PlanSource.STANDARD : source;
+        List<StageTemplate> rows;
+        String planName;
+        switch (from) {
+            case TEMPLATE -> {
+                String name = Text.trimToNull(templateName);
+                if (name == null) {
+                    throw new ApiException(ErrorCode.PLAN_SOURCE_REQUIRED);
+                }
+                rows = templates.getOrThrow(CurrentUser.id(), name);
+                planName = name;
+            }
+            case SITE -> {
+                if (fromProjectId == null) {
+                    throw new ApiException(ErrorCode.PLAN_SOURCE_REQUIRED);
+                }
+                if (!access.has(fromProjectId, Permission.VIEW_PROJECT)) {
+                    throw new ApiException(ErrorCode.PROJECT_NOT_FOUND);
+                }
+                Project other = projects.getOrThrow(fromProjectId);
+                rows = patternOf(stages.findByProjectIdOrderBySeqAsc(fromProjectId), other.getProjectType(), null, null);
+                planName = "Copy of " + other.getName();
+            }
+            case EMPTY -> {
+                rows = standard(project.getProjectType()).stream()
+                        .filter(t -> HANDOVER.equals(t.getStageCode())).toList();
+                planName = "Empty";
+            }
+            default -> {
+                rows = standard(project.getProjectType());
+                planName = "Standard";
+            }
+        }
+        int seq = 1;
+        for (Slot slot : wantedSlots(rows, floorsOf(project))) {
+            stages.save(new ProjectStage(project, slot.template(), slot.floor(), seq++));
+        }
+        return planName;
+    }
+
+    /**
+     * Keeps the plan in step with the site's details. Floors changed: per-floor stages (standard or the
+     * site's own) are added or dropped by repeating the site's own ground-floor stages, with their names,
+     * roles, gates and skips. Type changed: the new type's standard stages are added and the old type's
+     * dropped; stages people added stay.
+     *
+     * <p>Everything else survives: skipped stages stay skipped (and aren't re-added), and the current order
+     * is kept. A new stage goes right after the stage before it in the pattern (e.g. COLUMNS floor 2 after
+     * SLAB floor 1).
      *
      * @throws ApiException PLAN_CHANGE_BLOCKED if a stage to remove has started or has milestones
      */
     @Transactional
-    public void syncPlan(Project project) {
-        List<Slot> wanted = wantedSlots(project);
+    public void syncPlan(Project project, boolean typeChanged) {
+        List<ProjectStage> plan = new ArrayList<>(stages.findByProjectIdOrderBySeqAsc(project.getId()));
+        List<StageTemplate> pattern = typeChanged || plan.isEmpty()
+                ? standard(project.getProjectType())
+                : patternOf(plan, project.getProjectType(), null, null);
+        Set<String> patternCodes = new HashSet<>();
+        for (StageTemplate t : pattern) {
+            patternCodes.add(t.getStageCode());
+        }
+        List<Slot> wanted = wantedSlots(pattern, floorsOf(project));
         Set<String> wantedKeys = new HashSet<>();
         for (Slot slot : wanted) {
             wantedKeys.add(key(slot.template().getStageCode(), slot.floor()));
         }
-        List<ProjectStage> plan = new ArrayList<>(stages.findByProjectIdOrderBySeqAsc(project.getId()));
+        // On a type change only standard stages go; otherwise only the floors' copies of pattern stages.
         List<ProjectStage> extras = plan.stream()
-                .filter(s -> !s.isCustom() && !wantedKeys.contains(key(s.getStageCode(), s.getFloor())))
+                .filter(s -> !wantedKeys.contains(key(s.getStageCode(), s.getFloor())))
+                .filter(s -> typeChanged ? !s.isCustom() : patternCodes.contains(s.getStageCode()))
                 .toList();
         for (ProjectStage extra : extras) {
             boolean untouched = extra.getStatus() == StageStatus.NOT_STARTED
@@ -93,15 +158,13 @@ public class StageService {
         stages.flush();
         plan.removeAll(extras);
 
-        Map<String, ProjectStage> standard = new HashMap<>();
+        Map<String, ProjectStage> byKey = new HashMap<>();
         for (ProjectStage stage : plan) {
-            if (!stage.isCustom()) {
-                standard.put(key(stage.getStageCode(), stage.getFloor()), stage);
-            }
+            byKey.put(key(stage.getStageCode(), stage.getFloor()), stage);
         }
         ProjectStage previous = null;
         for (Slot slot : wanted) {
-            ProjectStage stage = standard.get(key(slot.template().getStageCode(), slot.floor()));
+            ProjectStage stage = byKey.get(key(slot.template().getStageCode(), slot.floor()));
             if (stage == null) {
                 stage = new ProjectStage(project, slot.template(), slot.floor(), 0);
                 plan.add(previous == null ? 0 : plan.indexOf(previous) + 1, stage);
@@ -110,6 +173,55 @@ public class StageService {
         }
         renumber(plan);
         stages.saveAll(plan);
+    }
+
+    /** The caller's saved stage templates, by name. */
+    @Transactional(readOnly = true)
+    public List<StageTemplateSummary> myTemplates() {
+        return templates.summariesFor(CurrentUser.id());
+    }
+
+    /**
+     * Saves this site's plan as the caller's template: once-per-site stages as they are, per-floor stages from
+     * the ground floor, removed stages marked skipped. Status, dates and sign-offs are not kept.
+     *
+     * @throws ApiException TEMPLATE_EXISTS if the caller already has a template with this name
+     */
+    @Transactional
+    public StageTemplateSummary saveAsTemplate(Long projectId, String name) {
+        Project project = projects.getOrThrow(projectId);
+        String templateName = name.trim();
+        Long me = CurrentUser.id();
+        if (templates.existsByOwnerUserIdAndTemplateName(me, templateName)) {
+            throw new ApiException(ErrorCode.TEMPLATE_EXISTS);
+        }
+        List<StageTemplate> rows = templates.saveAll(
+                patternOf(stages.findByProjectIdOrderBySeqAsc(projectId), project.getProjectType(), me, templateName));
+        audit.record(projectId, AuditTarget.PROJECT, projectId, AuditAction.SAVED, "stage plan as template " + templateName);
+        return new StageTemplateSummary(templateName, project.getProjectType(), rows.size());
+    }
+
+    /**
+     * Renames one of the caller's templates. Sites set up from it keep their plan and their old plan name.
+     *
+     * @throws ApiException TEMPLATE_NOT_FOUND; TEMPLATE_EXISTS if the new name is taken
+     */
+    @Transactional
+    public StageTemplateSummary renameTemplate(String name, String newName) {
+        Long me = CurrentUser.id();
+        List<StageTemplate> rows = templates.getOrThrow(me, name);
+        String target = newName.trim();
+        if (!target.equals(name) && templates.existsByOwnerUserIdAndTemplateName(me, target)) {
+            throw new ApiException(ErrorCode.TEMPLATE_EXISTS);
+        }
+        rows.forEach(t -> t.rename(target));
+        return new StageTemplateSummary(target, rows.getFirst().getProjectType(), rows.size());
+    }
+
+    /** Deletes one of the caller's templates; sites set up from it don't change. @throws ApiException TEMPLATE_NOT_FOUND */
+    @Transactional
+    public void deleteTemplate(String name) {
+        templates.deleteAll(templates.getOrThrow(CurrentUser.id(), name));
     }
 
     /**
@@ -136,8 +248,10 @@ public class StageService {
             at = plan.indexOf(after) + 1;
             phase = after.getPhase();
         }
-        long added = plan.stream().filter(ProjectStage::isCustom).count();
-        ProjectStage stage = new ProjectStage(project, ProjectStage.CUSTOM_PREFIX + (added + 1),
+        // Max + 1, not count + 1: templates and copied plans bring their own numbers.
+        int next = plan.stream().filter(ProjectStage::isCustom)
+                .mapToInt(s -> customNumber(s.getStageCode())).max().orElse(0) + 1;
+        ProjectStage stage = new ProjectStage(project, ProjectStage.CUSTOM_PREFIX + next,
                 request.name().trim(), phase, request.floor(), 0, request.role(), request.signoffRole(),
                 request.waitDays());
         plan.add(at, stage);
@@ -146,6 +260,15 @@ public class StageService {
         stages.flush();
         audit.record(projectId, AuditTarget.STAGE, stage.getId(), AuditAction.ADDED, label(stage));
         return saved(stage);
+    }
+
+    /** The n of CUSTOM_n, or 0 if the code doesn't end in a number. */
+    private static int customNumber(String code) {
+        try {
+            return Integer.parseInt(code.substring(ProjectStage.CUSTOM_PREFIX.length()));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /**
@@ -341,13 +464,56 @@ public class StageService {
         }
     }
 
+    private List<StageTemplate> standard(ProjectType type) {
+        return templates.findByProjectTypeAndOwnerUserIdIsNullOrderBySeqAsc(type);
+    }
+
+    private static int floorsOf(Project project) {
+        return project.getFloors() == null ? 1 : project.getFloors();
+    }
+
+    /**
+     * A site's plan as template rows, to copy it, save it or add floors from it. Once-per-site stages are
+     * taken as they are; per-floor stages from the ground floor only. Standard per-floor codes keep their
+     * standard floor cycle (so COLUMNS, SLAB stay interleaved floor by floor); a stage the site added on the
+     * ground floor joins the cycle of the per-floor stage right before it, else starts its own. A stage
+     * only on upper floors has no ground-floor copy and is left out (sync then leaves it alone).
+     */
+    private List<StageTemplate> patternOf(List<ProjectStage> plan, ProjectType type, Long owner, String name) {
+        Map<String, Integer> standardCycles = new HashMap<>();
+        for (StageTemplate t : standard(type)) {
+            if (t.getFloorCycle() != null) {
+                standardCycles.put(t.getStageCode(), t.getFloorCycle());
+            }
+        }
+        List<StageTemplate> rows = new ArrayList<>();
+        Integer previousCycle = null;
+        int nextOwnCycle = 1000;
+        int seq = 10;
+        for (ProjectStage s : plan) {
+            Integer cycle = null;
+            if (s.getFloor() != null) {
+                if (s.getFloor() != 0) {
+                    previousCycle = null;
+                    continue;
+                }
+                cycle = s.isCustom() ? null : standardCycles.get(s.getStageCode());
+                if (cycle == null) {
+                    cycle = previousCycle != null ? previousCycle : nextOwnCycle++;
+                }
+            }
+            previousCycle = cycle;
+            rows.add(new StageTemplate(type, s, seq, cycle, owner, name));
+            seq += 10;
+        }
+        return rows;
+    }
+
     /**
      * The stages a project should have, in order. A run of consecutive templates with the same
      * floor cycle repeats per floor, floor by floor (COLUMNS 0, SLAB 0, COLUMNS 1, SLAB 1...).
      */
-    private List<Slot> wantedSlots(Project project) {
-        int floors = project.getFloors() == null ? 1 : project.getFloors();
-        List<StageTemplate> all = templates.findByProjectTypeOrderBySeqAsc(project.getProjectType());
+    private static List<Slot> wantedSlots(List<StageTemplate> all, int floors) {
         List<Slot> slots = new ArrayList<>();
         int i = 0;
         while (i < all.size()) {

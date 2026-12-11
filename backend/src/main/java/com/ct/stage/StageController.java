@@ -3,6 +3,8 @@ package com.ct.stage;
 import com.ct.stage.dto.StagePlanRequest;
 import com.ct.stage.dto.StageRequest;
 import com.ct.stage.dto.StageResponse;
+import com.ct.stage.dto.StageTemplateSummary;
+import com.ct.stage.dto.TemplateNameRequest;
 import com.ct.stage.dto.UpdateStageRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -61,6 +63,15 @@ public class StageController {
     @PreAuthorize("@access.can(#projectId, 'EDIT_PROJECT')")
     public StageResponse add(@PathVariable @Positive Long projectId, @Valid @RequestBody StageRequest request) {
         return stageService.add(projectId, request);
+    }
+
+    /** Saves this site's plan as one of the caller's templates; owner or site lead. */
+    @PostMapping("/save-as-template")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("@access.can(#projectId, 'EDIT_PROJECT')")
+    public StageTemplateSummary saveAsTemplate(@PathVariable @Positive Long projectId,
+                                               @Valid @RequestBody TemplateNameRequest request) {
+        return stageService.saveAsTemplate(projectId, request.name());
     }
 
     /** Name, role, sign-off role and wait days; owner or site lead. */

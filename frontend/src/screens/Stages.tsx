@@ -11,10 +11,11 @@ import { useAction, useLoad } from '../hooks'
 import { day, floorName, phaseName, roleName, stageName, todayIso } from '../format'
 import { FilterBar } from '../filters'
 import { matches, type FilterSpec } from '../listing'
-import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
+import { ErrorText, Legend, Loading, Page, ProjectTabs } from '../ui'
 import { inPlan, readyOn } from '../rules'
 import { Icon } from '../shell'
 import { StageSheet } from '../stageForm'
+import { TemplateSheet } from '../templateSheet'
 
 const phases: StagePhase[] = ['PLANNING', 'STRUCTURE', 'FINISHING', 'HANDOVER']
 
@@ -27,6 +28,9 @@ export default function Stages({ projectId, role, query, edit }: {
   const { data: all, error, reload } = useLoad(() => api.stages(projectId), `stages-${projectId}`)
   const [adding, setAdding] = useState(false)
   const [arranging, setArranging] = useState(false)
+  const [templates, setTemplates] = useState(false)
+  const project = useLoad(() => api.project(projectId), `project-${projectId}`)
+  const planName = project.data?.planName
   const action = useAction()
   if (!all) return <Loading error={error} />
   const data = inPlan(all)
@@ -62,14 +66,17 @@ export default function Stages({ projectId, role, query, edit }: {
       <div className="stack">
         <span className="num">{done} of {data.length} stages done</span>
         <span className="bar" aria-hidden="true"><span className="good" style={{ width: `${pct}%` }} /></span>
+        {planName && <span className="small muted">Set up from: {planName === 'Standard' ? 'the standard plan' : planName === 'Empty' ? 'an empty plan' : planName}</span>}
       </div>
       {edit && (
         <div className="btns">
           <button className="btn secondary" type="button" onClick={() => setAdding(true)}><Icon name="plus" />Add a stage</button>
           <button className="btn secondary" type="button" aria-pressed={arranging} onClick={() => setArranging(!arranging)}>
             {arranging ? 'Done arranging' : 'Arrange or remove'}</button>
+          <button className="btn quiet" type="button" onClick={() => setTemplates(true)}>Save as template</button>
         </div>
       )}
+      {edit && <TemplateSheet projectId={projectId} open={templates} onClose={() => setTemplates(false)} />}
       <StageSheet projectId={projectId} open={adding} plan={data} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); reload() }} />
       <ErrorText error={action.error} />
       {arranging ? <Arrange stages={data} busy={action.busy}
@@ -83,6 +90,7 @@ export default function Stages({ projectId, role, query, edit }: {
         </a>
       )}
       <FilterBar spec={spec} query={query} noun="stages" total={shown.length} />
+      <Legend items={[['good', 'Done'], ['going', 'In progress'], ['empty', 'Not started'], ['wait', 'Late (past its planned end)']]} />
       {shown.length === 0 && <p className="muted">No stages match.</p>}
       <div className="two">
         {phases.map((phase) => {
