@@ -1,71 +1,13 @@
 /**
  * Photo proof on a delivery, bill, stage or payment request: thumbnails, a full view, and buttons to
- * take a photo or pick a file. Photos shrink in the browser before upload, so they go quickly on
- * mobile data. Files are fetched with the token (blob URLs) because the API never serves them publicly.
+ * take a photo or pick a file. Upload and download helpers are in files.ts.
  */
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { api, type Attachment } from './api'
+import { ACCEPT, isImage, shrink, useFileUrl } from './files'
 import { day } from './format'
 import { useAction } from './hooks'
 import { ErrorText } from './ui'
-
-/** Longest side of an uploaded photo, in pixels: plenty to read a bill or count bags. */
-const MAX_SIDE = 1600
-const JPEG_QUALITY = 0.8
-/** What the backend accepts (config `attachment.types`); the backend checks the bytes again. */
-const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf'
-
-/**
- * A phone photo as a JPEG of at most 1600 px. Keeps the original when that isn't smaller, or when the
- * browser can't read it (PDFs, or HEIC on some browsers, which the backend then turns down).
- */
-async function shrink(file: File): Promise<{ blob: Blob; name: string }> {
-  const original = { blob: file as Blob, name: file.name }
-  if (!file.type.startsWith('image/')) return original
-  try {
-    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
-    const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.round(bitmap.width * scale)
-    canvas.height = Math.round(bitmap.height * scale)
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return original
-    ctx.fillStyle = '#fff' // JPEG has no transparency
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-    bitmap.close()
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY))
-    if (!blob || blob.size >= file.size) return original
-    return { blob, name: `${file.name.replace(/\.[^.]+$/, '') || 'photo'}.jpg` }
-  } catch {
-    return original
-  }
-}
-
-/** A blob URL for one attachment, freed when the component goes away. */
-function useFileUrl(projectId: number, id: number, load = true): { url?: string; failed: boolean } {
-  const [state, setState] = useState<{ id: number; url?: string; failed: boolean }>()
-  useEffect(() => {
-    if (!load) return
-    let live = true
-    let made: string | undefined
-    api.file(projectId, id).then(
-      (blob) => {
-        if (!live) return
-        made = URL.createObjectURL(blob)
-        setState({ id, url: made, failed: false })
-      },
-      () => { if (live) setState({ id, failed: true }) },
-    )
-    return () => {
-      live = false
-      if (made) URL.revokeObjectURL(made)
-    }
-  }, [projectId, id, load])
-  return state?.id === id ? { url: state.url, failed: state.failed } : { failed: false }
-}
-
-const isImage = (a: Attachment) => a.contentType.startsWith('image/')
 
 /**
  * Files on one item. `open` says whether files can still be added (the screen works it out from

@@ -45,6 +45,11 @@ public class AppUser extends BaseEntity {
         return name;
     }
 
+    /** How the person is shown to others: their name, or their phone if they have none. */
+    public String displayName() {
+        return name != null ? name : phone;
+    }
+
     public void setName(String name) {
         this.name = name;
     }

@@ -16,7 +16,7 @@ public record AuditEventResponse(Long id, AuditTarget target, Long targetId, Aud
 
     public static AuditEventResponse from(AuditEvent e, AppUser by) {
         return new AuditEventResponse(e.getId(), e.getTarget(), e.getTargetId(), e.getAction(), e.getDetail(),
-                e.getCreatedBy(), by == null ? null : by.getName() != null ? by.getName() : by.getPhone(),
+                e.getCreatedBy(), by == null ? null : by.displayName(),
                 e.getCreatedAt());
     }
 }

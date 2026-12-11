@@ -32,6 +32,11 @@ export function managesSite(role: Role, siteLead: boolean): boolean {
   return role === 'OWNER' || siteLead
 }
 
+/** Roles that add to the document vault (UPLOAD_DOCUMENTS in the backend config). Everyone else on site reads it. */
+export function canUploadDocuments(role: Role): boolean {
+  return role === 'OWNER' || role === 'CONTRACTOR' || role === 'ARCHITECT' || role === 'ENGINEER'
+}
+
 /** Roles that record deliveries and bills (RECORD_DELIVERY in the backend config). */
 export function canRecordDelivery(role: Role): boolean {
   return ORDER_FILE_ROLES.includes(role)

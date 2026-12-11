@@ -2,9 +2,7 @@ package com.ct;
 
 import com.ct.common.Dates;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -26,9 +24,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DailyLogIntegrationTest extends ApiTestSupport {
 
     private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'};
-
-    @Autowired
-    private JdbcTemplate jdbc;
 
     @Test
     void contractorLogsUsageAndStockGoesDown() throws Exception {

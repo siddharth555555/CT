@@ -15,13 +15,24 @@ export type OrderStatus = 'PLACED' | 'ACCEPTED' | 'PARTLY_DELIVERED' | 'DELIVERE
 export type DeliveryStatus = 'PENDING' | 'RECORDED' | 'CONFIRMED' | 'DISPUTED'
 export type PaymentKind = 'ADVANCE' | 'PART' | 'FINAL'
 export type PaymentStatus = 'UNPAID' | 'ADVANCE_PAID' | 'PARTLY_PAID' | 'PAID'
-export type AttachmentPurpose = 'DELIVERY' | 'BILL' | 'SIGN_OFF' | 'PAYMENT_REQUEST' | 'DAILY_LOG'
+export type AttachmentPurpose = 'DELIVERY' | 'BILL' | 'SIGN_OFF' | 'PAYMENT_REQUEST' | 'DAILY_LOG' | 'DOCUMENT'
+export type DocumentVisibility = 'EVERYONE' | 'ONLY_ME'
 
 /** A photo or PDF on a delivery, bill, stage, payment request or day's log. The bytes come from `api.file`. */
 export interface Attachment {
   id: number; purpose: AttachmentPurpose; fileName: string; contentType: string; sizeBytes: number
   uploadedBy: number | null; uploadedAt: string
 }
+/**
+ * A paper in the site's document vault. `category` is a code from config (DRAWING, APPROVAL...); `latest` is
+ * false once a newer version replaced it. The file itself comes from `api.file` like any attachment.
+ */
+export interface Document {
+  id: number; title: string; category: string; notes: string | null; visibility: DocumentVisibility
+  revision: number; replacesId: number | null; latest: boolean; fileName: string; contentType: string; sizeBytes: number
+  uploadedBy: number; uploadedByName: string | null; uploadedAt: string; updatedAt: string
+}
+export interface DocumentFields { title: string; category: string; notes?: string; visibility: DocumentVisibility }
 export interface User { id: number; phone: string; name: string | null }
 export interface LoginResponse { token: string; expiresAt: string; user: User }
 /** `siteLead`: the caller set the site up as its contractor, so may also add people and edit the site. */
@@ -326,6 +337,19 @@ export const api = {
   removeFile: (id: number, attachmentId: number) => request<void>('DELETE', `${p(id)}/attachments/${attachmentId}`),
   /** The file's bytes; images can't use a plain <img src> because the API needs the token. */
   file: (id: number, attachmentId: number) => send('GET', `${p(id)}/attachments/${attachmentId}/file`).then((r) => r.blob()),
+
+  /** The site's document vault: q, category=A,B, uploadedBy, allVersions, from/to (upload date), sort. */
+  documents: (id: number, query?: ListQuery) => request<Page<Document>>('GET', `${p(id)}/documents${qs(query)}`),
+  /** A new document, or a new version of `replaces`. */
+  addDocument: (id: number, fields: DocumentFields & { replaces?: number }, file: Blob, name: string) => {
+    const form = upload(file, name)
+    for (const [key, value] of Object.entries(fields)) if (value !== undefined && value !== '') form.append(key, String(value))
+    return request<Document>('POST', `${p(id)}/documents`, form)
+  },
+  updateDocument: (id: number, documentId: number, fields: DocumentFields) =>
+    request<Document>('PUT', `${p(id)}/documents/${documentId}`, fields),
+  /** Every version, newest first. Remove a document with `removeFile`. */
+  documentVersions: (id: number, documentId: number) => request<Document[]>('GET', `${p(id)}/documents/${documentId}/versions`),
 
   /** The project's history, newest first (owner only). */
   history: (id: number, query?: ListQuery) => request<Page<AuditEvent>>('GET', `${p(id)}/history${qs(query)}`),

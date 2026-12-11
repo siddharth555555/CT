@@ -4,6 +4,7 @@ import com.ct.attachment.dto.AttachmentResponse;
 import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -15,9 +16,13 @@ import java.util.stream.Collectors;
 
 /**
  * Live (not removed) attachments, read by target. The {@code for*} methods load a whole page's
- * attachments in one query and group them by target id, for list responses.
+ * attachments in one query and group them by target id, for list responses. Vault documents are
+ * searched with a {@code Specification} (see {@link DocumentService#list}).
  */
-public interface AttachmentRepository extends JpaRepository<Attachment, Long> {
+public interface AttachmentRepository extends JpaRepository<Attachment, Long>, JpaSpecificationExecutor<Attachment> {
+
+    /** The live newer version of a document, if any. */
+    Optional<Attachment> findFirstByReplacesIdAndRemovedAtIsNull(Long replacesId);
 
     List<Attachment> findByOrderLineIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> orderLineIds);
 

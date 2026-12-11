@@ -25,6 +25,8 @@ class ConfigServiceTest {
         rows.put("attachment.types", "image/jpeg, application/pdf");
         rows.put("attachment.max-mb", "10");
         rows.put("attachment.max-per-item", "10");
+        rows.put("document.categories", "DRAWING, APPROVAL");
+        rows.put("document.max-mb", "25");
         rows.put("daily-log.edit-days", "1");
         rows.put("alerts.unconfirmed-days", "2");
         rows.put("rbac.lead", "MANAGE_MEMBERS,EDIT_PROJECT");
@@ -121,5 +123,22 @@ class ConfigServiceTest {
         assertThat(ConfigService.validate(rows))
                 .noneMatch(error -> error.contains("daily-log"))
                 .anyMatch(error -> error.contains("alerts.unconfirmed-days"));
+    }
+
+    @Test
+    void reportsBadDocumentRules() {
+        Map<String, String> rows = validRows();
+        rows.put("document.categories", "DRAWING, site plan");
+        rows.put("document.max-mb", "51");
+
+        assertThat(ConfigService.validate(rows))
+                .anyMatch(error -> error.contains("document.categories entry 'site plan'"))
+                .anyMatch(error -> error.contains("document.max-mb must be a whole number from 1 to 50"));
+
+        rows.remove("document.categories");
+        rows.remove("document.max-mb");
+        assertThat(ConfigService.validate(rows))
+                .anyMatch(error -> error.contains("document.categories is missing or empty"))
+                .anyMatch(error -> error.contains("document.max-mb must be a whole number"));
     }
 }

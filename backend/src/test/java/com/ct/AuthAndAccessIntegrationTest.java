@@ -3,9 +3,7 @@ package com.ct;
 import com.ct.common.ErrorCode;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -20,9 +18,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Each test uses its own phone numbers because the database is shared.
  */
 class AuthAndAccessIntegrationTest extends ApiTestSupport {
-
-    @Autowired
-    private JdbcTemplate jdbc;
 
     // ---------- login and tokens ----------
 

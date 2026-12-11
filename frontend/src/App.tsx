@@ -6,6 +6,7 @@
  *   #/p/:id/log?date=          daily "used today" log
  *   #/p/:id/orders[/:orderId]  orders and stock          #/p/:id/money?view=agreements|terms|ledger
  *   #/p/:id/agreements/:id     one agreement             #/p/:id/terms/:id   one set of payment terms
+ *   #/p/:id/docs               the site's document vault (drawings, approvals, bills...)
  *   #/p/:id/history            the site's history of changes (owner)
  * List filters live in the query after "?" (see filters.tsx).
  */
@@ -26,6 +27,7 @@ import AgreementDetail from './screens/AgreementDetail'
 import TermsDetail from './screens/TermsDetail'
 import SupplierHome from './screens/SupplierHome'
 import History from './screens/History'
+import Documents from './screens/Documents'
 
 export default function App() {
   const [user, setUser] = useState<User | null>(session.user)
@@ -77,6 +79,7 @@ function Screen({ route, user, projects, error, reloadProjects }: {
     ? <OrderDetail {...ctx} orderId={child} completed={completed} />
     : <Orders {...ctx} query={query} completed={completed} />
   if (section === 'money') return <Money {...ctx} query={query} />
+  if (section === 'docs') return <Documents {...ctx} query={query} />
   if (section === 'history') return <History {...ctx} query={query} />
   if (section === 'agreements' && child) return <AgreementDetail {...ctx} agreementId={child} />
   if (section === 'terms' && child) return <TermsDetail {...ctx} milestoneId={child} />
