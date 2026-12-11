@@ -16,6 +16,7 @@ public enum ErrorCode {
     MALFORMED_REQUEST(HttpStatus.BAD_REQUEST, "Request body is missing or is not valid JSON"),
     INVALID_PHONE(HttpStatus.BAD_REQUEST, "phone must be a valid 10-digit Indian mobile number"),
     INVALID_ROLE(HttpStatus.BAD_REQUEST, "SUPPLIER can't be a member; add them as a supplier instead"),
+    INVALID_CREATOR_ROLE(HttpStatus.BAD_REQUEST, "A site is set up by its owner or its contractor"),
     INVALID_SUPPLY_ITEM(HttpStatus.BAD_REQUEST, "One or more items are not in the allowed supply list"),
     INVALID_PROJECT_ATTRIBUTE(HttpStatus.BAD_REQUEST, "One or more detail fields are not in the allowed list"),
     INVALID_DATE_RANGE(HttpStatus.BAD_REQUEST, "The end date can't be before the start date"),

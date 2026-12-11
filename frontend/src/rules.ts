@@ -19,6 +19,19 @@ export function orderFilesOpen(role: Role, order: Order, truck?: Delivery): bool
   return truck?.status !== 'CONFIRMED'
 }
 
+/**
+ * Whether the caller sees an order's rates, bill amount and bill files. The owner's orders show them to
+ * everyone; a contractor's order (he buys the material) only to him and the supplier, who get its money.
+ */
+export function seesRates(order: Order): boolean {
+  return order.boughtBy === 'OWNER' || order.money != null
+}
+
+/** Adds people and edits the site: the owner, or the contractor who set the site up (site lead). */
+export function managesSite(role: Role, siteLead: boolean): boolean {
+  return role === 'OWNER' || siteLead
+}
+
 /** Roles that record deliveries and bills (RECORD_DELIVERY in the backend config). */
 export function canRecordDelivery(role: Role): boolean {
   return ORDER_FILE_ROLES.includes(role)

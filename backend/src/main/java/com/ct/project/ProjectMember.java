@@ -37,6 +37,10 @@ public class ProjectMember extends BaseEntity {
     @Column(name = "removed_at")
     private Instant removedAt;
 
+    /** Set up the site without being its owner; gets the extra permissions in config key rbac.lead. */
+    @Column(name = "site_lead", nullable = false)
+    private boolean siteLead;
+
     protected ProjectMember() {
         // for JPA
     }
@@ -45,6 +49,15 @@ public class ProjectMember extends BaseEntity {
         this.project = project;
         this.user = user;
         this.role = role;
+    }
+
+    /** Marks the member who set up the site as a contractor, before any owner joined. */
+    public void makeSiteLead() {
+        this.siteLead = true;
+    }
+
+    public boolean isSiteLead() {
+        return siteLead;
     }
 
     public Project getProject() {

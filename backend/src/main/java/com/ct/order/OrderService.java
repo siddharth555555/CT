@@ -22,6 +22,8 @@ import com.ct.order.dto.DeliveryRequest;
 import com.ct.order.dto.OrderLineRequest;
 import com.ct.order.dto.OrderResponse;
 import com.ct.order.dto.StockResponse;
+import com.ct.order.dto.TruckArrivedRequest;
+import com.ct.payment.MoneyAccess;
 import com.ct.payment.PaymentService;
 import com.ct.project.Project;
 import com.ct.project.ProjectRepository;
@@ -53,9 +55,10 @@ import java.util.stream.Collectors;
 
 /**
  * Orders to suppliers (roadmap F14, F16, F22): placed by the site, delivered one truck at a time, checked
- * truck by truck, billed per line. Every change goes into the project's history (F05). Members see all of a project's orders; a supplier sees
- * and acts on only their own. Money (total / paid / balance) is shown to those with VIEW_PAYMENTS
- * and to the order's own supplier.
+ * truck by truck, billed per line. A truck can also be logged as it arrives, with no order before
+ * ({@link #truckArrived}). Every change goes into the project's history (F05). Members see all of a
+ * project's orders; a supplier sees and acts on only their own. Whose money an order is, and so who sees
+ * its money and rates, is decided by {@link MoneyAccess}.
  */
 @Service
 public class OrderService {
@@ -72,12 +75,14 @@ public class OrderService {
     private final AttachmentRepository attachments;
     private final DailyLogService dailyLogService;
     private final AuditLog audit;
+    private final MoneyAccess money;
 
     public OrderService(PurchaseOrderRepository orders, ProjectRepository projects,
                         ProjectSupplierRepository projectSuppliers, ConfigService configService,
                         ProjectAccess access, PaymentService paymentService, AttachmentRepository attachments,
-                        DailyLogService dailyLogService, AuditLog audit) {
+                        DailyLogService dailyLogService, AuditLog audit, MoneyAccess money) {
         this.audit = audit;
+        this.money = money;
         this.orders = orders;
         this.projects = projects;
         this.projectSuppliers = projectSuppliers;
@@ -90,33 +95,65 @@ public class OrderService {
 
     /**
      * Places an order with a supplier linked to the project. Items and units must be in config; the
-     * ordered items are also merged into the supplier's item list for this project.
+     * ordered items are also merged into the supplier's item list for this project. Who buys it follows
+     * {@link MoneyAccess#buyerOfNewOrder}.
      */
     @Transactional
     public OrderResponse place(Long projectId, CreateOrderRequest request) {
+        PurchaseOrder order = newOrder(projectId, request.supplierId(), request.notes(), request.lines());
+        audit.record(projectId, AuditTarget.ORDER, order.getId(), AuditAction.PLACED, describe(order));
+        return detail(projectId, order);
+    }
+
+    /**
+     * Logs a truck as it arrives, with no order placed before: a one-line order for what came, accepted
+     * at once, with the truck on it (and its bill if given). A supplier may log only their own truck.
+     *
+     * @throws ApiException SUPPLIER_NOT_FOUND if the supplier isn't linked (or isn't the calling supplier);
+     *                      INVALID_LOCATION if only one of latitude and longitude is given
+     */
+    @Transactional
+    public OrderResponse truckArrived(Long projectId, TruckArrivedRequest request) {
+        DeliveryRequest truck = request.delivery();
+        PurchaseOrder order = newOrder(projectId, request.supplierId(), "Logged as the truck arrived",
+                List.of(new OrderLineRequest(request.item(), request.unit(), truck.quantity(), request.rate())));
+        if (isSupplier(projectId) && !isOwn(order)) {
+            throw new ApiException(ErrorCode.SUPPLIER_NOT_FOUND);
+        }
+        order.accept();
+        audit.record(projectId, AuditTarget.ORDER, order.getId(), AuditAction.PLACED,
+                describe(order) + ", logged as the truck arrived");
+        return recordDelivery(projectId, order.getId(), order.getLines().getFirst().getId(), truck);
+    }
+
+    /** Builds and saves an order to a linked supplier, merging its items into the supplier's list. */
+    private PurchaseOrder newOrder(Long projectId, Long supplierId, String notes, List<OrderLineRequest> lines) {
         Project project = projects.getOrThrow(projectId);
-        ProjectSupplier link = projectSuppliers.findByProjectIdAndSupplierId(projectId, request.supplierId())
+        ProjectSupplier link = projectSuppliers.findByProjectIdAndSupplierId(projectId, supplierId)
                 .filter(ProjectSupplier::isActive)
                 .orElseThrow(() -> new ApiException(ErrorCode.SUPPLIER_NOT_FOUND));
 
         Set<String> allowedItems = configService.supplyItems();
         Set<String> allowedUnits = configService.supplyUnits();
-        PurchaseOrder order = new PurchaseOrder(project, link.getSupplier(), Text.trimToNull(request.notes()));
+        PurchaseOrder order = new PurchaseOrder(project, link.getSupplier(), money.buyerOfNewOrder(project),
+                Text.trimToNull(notes));
         List<String> items = new ArrayList<>();
-        for (OrderLineRequest line : request.lines()) {
+        for (OrderLineRequest line : lines) {
             String item = Codes.require(line.item(), allowedItems, ErrorCode.INVALID_SUPPLY_ITEM);
             String unit = Codes.require(line.unit(), allowedUnits, ErrorCode.INVALID_UNIT);
             order.addLine(item, unit, line.quantity(), line.rate());
             items.add(item);
         }
         link.mergeItems(items);
-        orders.saveAndFlush(order);
-        audit.record(projectId, AuditTarget.ORDER, order.getId(), AuditAction.PLACED,
-                order.getSupplier().getName() + ": " + order.getLines().stream()
-                        .map(l -> l.getItem() + " " + plain(l.getQuantity()) + " " + l.getUnit()
-                                + (l.getRate() == null ? "" : " at " + plain(l.getRate())))
-                        .collect(Collectors.joining(", ")));
-        return detail(projectId, order);
+        return orders.saveAndFlush(order);
+    }
+
+    private static String describe(PurchaseOrder order) {
+        return order.getSupplier().getName() + ": " + order.getLines().stream()
+                .map(l -> l.getItem() + " " + plain(l.getQuantity()) + " " + l.getUnit()
+                        + (l.getRate() == null ? "" : " at " + plain(l.getRate())))
+                .collect(Collectors.joining(", "))
+                + (order.getBoughtBy() == Buyer.CONTRACTOR ? ", bought by the contractor" : "");
     }
 
     /**
@@ -169,7 +206,6 @@ public class OrderService {
         Map<Long, PurchaseOrder> loaded = new HashMap<>();
         orders.findByIdIn(page.getContent().stream().map(PurchaseOrder::getId).toList())
                 .forEach(o -> loaded.put(o.getId(), o));
-        boolean seesAllMoney = access.has(projectId, Permission.VIEW_PAYMENTS);
         Map<Long, BigDecimal> paid = paymentService.paidByOrder(projectId);
         List<OrderLine> lines = loaded.values().stream().flatMap(o -> o.getLines().stream()).toList();
         var lineFiles = attachments.forOrderLines(lines.stream().map(OrderLine::getId).toList());
@@ -177,9 +213,9 @@ public class OrderService {
                 .flatMap(l -> l.getDeliveries().stream()).map(Delivery::getId).toList());
         List<OrderResponse> items = page.getContent().stream()
                 .map(o -> loaded.get(o.getId()))
-                .map(o -> OrderResponse.from(o, seesAllMoney || isOwn(o)
+                .map(o -> OrderResponse.from(o, money.seesMoney(projectId, o)
                         ? paymentService.forOrder(o, paid.getOrDefault(o.getId(), BigDecimal.ZERO)) : null, null,
-                        lineFiles, deliveryFiles))
+                        money.seesRates(projectId, o), lineFiles, deliveryFiles))
                 .toList();
         return PageResponse.of(page, items, null);
     }
@@ -190,14 +226,37 @@ public class OrderService {
         return detail(projectId, visibleOrder(projectId, orderId));
     }
 
+    /**
+     * The supplier takes the order. Those with RESPOND_ORDER (the owner, the supplier) may; so may whoever
+     * placed it, when the supplier isn't on the app yet.
+     *
+     * @throws ApiException ACCESS_DENIED for anyone else
+     */
     @Transactional
     public OrderResponse accept(Long projectId, Long orderId) {
-        return change(projectId, orderId, AuditAction.ACCEPTED, PurchaseOrder::accept);
+        return change(projectId, orderId, AuditAction.ACCEPTED, o -> {
+            requireResponder(projectId, o);
+            o.accept();
+        });
     }
 
+    /** The supplier can't supply. Same "who" rule as {@link #accept}. */
     @Transactional
     public OrderResponse reject(Long projectId, Long orderId) {
-        return change(projectId, orderId, AuditAction.REJECTED, PurchaseOrder::reject);
+        return change(projectId, orderId, AuditAction.REJECTED, o -> {
+            requireResponder(projectId, o);
+            o.reject();
+        });
+    }
+
+    private void requireResponder(Long projectId, PurchaseOrder order) {
+        if (access.has(projectId, Permission.RESPOND_ORDER)) {
+            return;
+        }
+        boolean supplierOnApp = order.getSupplier().getUser() != null && order.getSupplier().getUser().hasJoined();
+        if (supplierOnApp || !CurrentUser.id().equals(order.getCreatedBy())) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED);
+        }
     }
 
     @Transactional
@@ -251,7 +310,13 @@ public class OrderService {
         return detail(projectId, order);
     }
 
-    /** Sets a line's bill number, date and amount (replacing what was there). */
+    /**
+     * Sets a line's bill number, date and amount (replacing what was there). Also when a truck comes with
+     * its bill.
+     *
+     * @throws ApiException ACCESS_DENIED for an amount, if the caller may not see the order's rates (a
+     *                      contractor's order on a material-supply job, for the owner side)
+     */
     @Transactional
     public OrderResponse setBill(Long projectId, Long orderId, Long lineId, BillRequest request) {
         PurchaseOrder order = visibleOrder(projectId, orderId);
@@ -261,6 +326,10 @@ public class OrderService {
 
     private void setBill(Long projectId, PurchaseOrder order, OrderLine line, String billNo, LocalDate billDate,
                          BigDecimal billAmount) {
+        // A bill number and date aren't secret; an amount (new or one already there) is the buyer's.
+        if (billAmount != null || line.getBillAmount() != null) {
+            requireRates(projectId, order);
+        }
         Changes changes = new Changes().field("no", line.getBillNo(), billNo).field("date", line.getBillDate(), billDate)
                 .field("amount", line.getBillAmount(), billAmount);
         order.setBill(line.getId(), billNo, billDate, billAmount);
@@ -333,14 +402,15 @@ public class OrderService {
     }
 
     private OrderResponse detail(Long projectId, PurchaseOrder order) {
-        boolean seesMoney = access.has(projectId, Permission.VIEW_PAYMENTS) || isOwn(order);
+        boolean seesMoney = money.seesMoney(projectId, order);
+        boolean seesRates = money.seesRates(projectId, order);
         var lineFiles = attachments.forOrderLines(order.getLines().stream().map(OrderLine::getId).toList());
         var deliveryFiles = attachments.forDeliveries(order.getLines().stream()
                 .flatMap(l -> l.getDeliveries().stream()).map(Delivery::getId).toList());
         return seesMoney
                 ? OrderResponse.from(order, paymentService.forOrder(order),
-                        paymentService.listForOrder(order.getId()), lineFiles, deliveryFiles)
-                : OrderResponse.from(order, null, null, lineFiles, deliveryFiles);
+                        paymentService.listForOrder(order.getId()), seesRates, lineFiles, deliveryFiles)
+                : OrderResponse.from(order, null, null, seesRates, lineFiles, deliveryFiles);
     }
 
     /**
@@ -364,6 +434,19 @@ public class OrderService {
     public PurchaseOrder visibleOrderOfLine(Long projectId, Long lineId) {
         return requireVisible(projectId, orders.findByLines_IdAndProjectId(lineId, projectId)
                 .orElseThrow(() -> new ApiException(ErrorCode.ORDER_LINE_NOT_FOUND)));
+    }
+
+    /**
+     * The order, if the caller may also see its rates and bills (see {@link MoneyAccess#seesRates}).
+     * Used for bill files too.
+     *
+     * @throws ApiException ACCESS_DENIED otherwise
+     */
+    public PurchaseOrder requireRates(Long projectId, PurchaseOrder order) {
+        if (!money.seesRates(projectId, order)) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED);
+        }
+        return order;
     }
 
     private PurchaseOrder requireVisible(Long projectId, PurchaseOrder order) {

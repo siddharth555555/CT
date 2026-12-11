@@ -46,6 +46,10 @@ public class PurchaseOrder extends BaseEntity {
     @Column(name = "notes", length = 500)
     private String notes;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "bought_by", nullable = false, length = 20)
+    private Buyer boughtBy = Buyer.OWNER;
+
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id")
     private List<OrderLine> lines = new ArrayList<>();
@@ -54,9 +58,10 @@ public class PurchaseOrder extends BaseEntity {
         // for JPA
     }
 
-    public PurchaseOrder(Project project, Supplier supplier, String notes) {
+    public PurchaseOrder(Project project, Supplier supplier, Buyer boughtBy, String notes) {
         this.project = project;
         this.supplier = supplier;
+        this.boughtBy = boughtBy;
         this.notes = notes;
     }
 
@@ -186,6 +191,10 @@ public class PurchaseOrder extends BaseEntity {
 
     public OrderStatus getStatus() {
         return status;
+    }
+
+    public Buyer getBoughtBy() {
+        return boughtBy;
     }
 
     public String getNotes() {

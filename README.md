@@ -52,11 +52,11 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | --- | --- |
 | `GET /health`, `POST /auth/login` | Public |
 | `POST /auth/logout-all`, `GET /me` | Any logged-in user |
-| `POST /projects`, `GET /projects` | Any logged-in user (creator becomes OWNER) |
+| `POST /projects`, `GET /projects` | Any logged-in user. The creator becomes OWNER, or with `myRole: CONTRACTOR` the contractor and site lead (`siteLead`), with the owner invited by `ownerPhone` if given |
 | `GET /projects/{id}` | Members with `VIEW_PROJECT`: full details + attributes |
-| `PUT /projects/{id}` | Members with `EDIT_PROJECT` (OWNER): replaces all details |
+| `PUT /projects/{id}` | Members with `EDIT_PROJECT` (OWNER, site lead): replaces all details |
 | `GET /projects/{id}/members` | Members with `VIEW_PROJECT`; `joined` is false until the person logs in once (invited) |
-| `POST /projects/{id}/members`, `DELETE /projects/{id}/members/{memberId}` | Members with `MANAGE_MEMBERS` |
+| `POST /projects/{id}/members`, `DELETE /projects/{id}/members/{memberId}` | Members with `MANAGE_MEMBERS` (OWNER, site lead). Only an owner adds or removes an owner (unless the site has none yet) or removes the site lead |
 | `GET /projects/{id}/suppliers` | Members with `VIEW_PROJECT` |
 | `POST /projects/{id}/suppliers`, `DELETE /projects/{id}/suppliers/{supplierId}` | Members with `MANAGE_SUPPLIERS` |
 | `GET /me/supplier` | A logged-in supplier: their projects (name only) and all items merged |
@@ -74,9 +74,10 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `POST .../milestones/{id}/request` / `approve` / `reject` | `REQUEST_MILESTONE` (payee only) / `APPROVE_MILESTONE` (owner) |
 | `POST /projects/{id}/orders` / `.../cancel` | `PLACE_ORDER` (OWNER, CONTRACTOR) |
 | `GET /projects/{id}/orders[/{orderId}]` | `VIEW_ORDERS`; a supplier sees only their own orders |
-| `POST .../orders/{id}/accept` / `reject` | `RESPOND_ORDER` (supplier, or OWNER for a contact-only supplier) |
+| `POST .../orders/{id}/accept` / `reject` | `RESPOND_ORDER` (supplier, OWNER), or whoever placed it while the supplier isn't on the app |
+| `POST /projects/{id}/deliveries` | `RECORD_DELIVERY`: a truck logged as it arrives with no order before (`supplierId`, `item`, `unit`, `rate`, `delivery`); makes an accepted one-line order and the truck |
 | `POST .../orders/{id}/lines/{lineId}/delivery` | `RECORD_DELIVERY`: one truck (`quantity`, `deliveredOn`, optional `latitude` + `longitude`, optional bill) |
-| `PUT .../orders/{id}/lines/{lineId}/bill` | `RECORD_DELIVERY`: `billNo`, `billDate`, `billAmount` (₹, GST included) |
+| `PUT .../orders/{id}/lines/{lineId}/bill` | `RECORD_DELIVERY`: `billNo`, `billDate`, `billAmount` (₹, GST included); an amount only by whoever sees the order's rates |
 | `PUT .../orders/{id}/deliveries/{deliveryId}` | `RECORD_DELIVERY`: recount one truck (`quantity`); it goes back to RECORDED. Not once confirmed |
 | `POST .../orders/{id}/deliveries/{deliveryId}/confirm` / `dispute` | `CONFIRM_DELIVERY` (OWNER, SUPERVISOR): check one truck |
 | `GET /projects/{id}/stock` | `VIEW_PROJECT`: ordered / delivered / confirmed (confirmed trucks) / used / inStock (delivered minus used) per item |
@@ -84,8 +85,8 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `GET /projects/{id}/daily-logs[/{date}]` | `VIEW_PROJECT`: past days (paged) or one day |
 | `POST .../daily-logs/{date}/attachments` | `LOG_WORK`: site photo for a logged day that is still open |
 | `GET /projects/{id}/alerts` | `VIEW_PROJECT`: open mismatches (used more than delivered, disputed truck, truck unchecked too long, bill above delivered value) |
-| `GET /projects/{id}/summary?date=` | `VIEW_PROJECT`: one day on site (today by default); payments only with `VIEW_PAYMENTS` |
-| `POST /projects/{id}/payments` / `GET` | `RECORD_PAYMENT` / `VIEW_PAYMENTS` (OWNER) |
+| `GET /projects/{id}/summary?date=` | `VIEW_PROJECT`: one day on site (today by default); payments only of the caller's own money side |
+| `POST /projects/{id}/payments` / `GET` | `RECORD_PAYMENT` (OWNER, CONTRACTOR) / `VIEW_PAYMENTS` or `RECORD_PAYMENT`. Each side pays and sees only its own money (see below) |
 | `GET /projects/{id}/history` | `VIEW_HISTORY` (OWNER): every change, newest first; filters `target` (several, comma-separated), `targetId` |
 | `POST .../orders/{id}/lines/{lineId}/attachments` | The bill's photo or PDF. `RECORD_DELIVERY` or `RESPOND_ORDER`; a supplier only on their own orders |
 | `POST .../orders/{id}/deliveries/{deliveryId}/attachments` | A truck's photo. Same access as bills |
@@ -142,6 +143,16 @@ short detail such as `quantity 120 -> 90`. Rows are never changed or deleted. On
 until their first login (`app_user.first_login_at`). The app gives the owner a button that opens WhatsApp on their own
 phone with the invite ready to send (a `wa.me` link, no WhatsApp Business account needed).
 
+**Contractor-first sites.** A contractor can set a site up himself (`myRole: CONTRACTOR`): he stays CONTRACTOR, so he
+keeps the daily log, and as site lead (`project_member.site_lead`) also gets the permissions in config `rbac.lead`
+(add people, edit the site). A truck can be logged as it arrives (`POST /projects/{id}/deliveries`), with no order before.
+
+**Whose money** (`MoneyAccess`). Each order has `boughtBy`: OWNER, or CONTRACTOR for orders from the contractor's side on
+labour + material and turnkey jobs (`contract_type`). Only the buyer's side (and the supplier) sees a contractor-bought
+order's rates, bill amount, bill files and payments, and only the buyer pays an order. Owner-bought orders show their
+rates to every member, as before. Payment terms are paid by the owner; their payee may record a payment he received.
+The ledger and the summary show each side only its own money.
+
 **Suppliers** (dealer / agent / dalal) are not members. They're shared across projects by phone, can be just a contact,
 and are linked to a user when someone logs in with that phone. On projects they're linked to they get the
 `SUPPLIER` role's permissions (no `VIEW_PROJECT`). Adding a supplier again merges the new items into that project's list.
@@ -169,7 +180,7 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 
 - `app_user`: phone (unique), name, token_version, first_login_at (null = invited, not joined)
 - `project`: name, project_type, contract_type, budget, status, start_date, target_end_date; display-only details in `project_attribute` (keys from config `project.attributes`)
-- `project_member`: project, user, role, removed_at (one row per person per project)
+- `project_member`: project, user, role, site_lead (set the site up as its contractor), removed_at (one row per person per project)
 - `supplier`: phone, name, user (null until they log in); shared across projects
 - `project_supplier`: project, supplier, removed_at; items in `project_supplier_item`
 - `stage_template`: the standard plan per project type (phase, code, order, floor cycle, role, sign-off role, wait days)
@@ -177,7 +188,7 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 - `milestone`: project, payee, stage (optional), title, amount, terms text, round_no, status, proposed / agreed / requested / decided by + at
 - `agreement`: project, party, title, terms text, amount (optional), round_no, status, proposed / agreed / decided by + at
 - `terms_round`: one row per round of a milestone OR an agreement: round_no, title, amount, stage, terms, note; `created_by` = who sent it
-- `purchase_order`: project, supplier, status, notes
+- `purchase_order`: project, supplier, status, bought_by (OWNER/CONTRACTOR), notes
 - `order_line`: item, unit, quantity, rate, delivered_qty (total of its trucks), bill_no, bill_date, bill_amount
 - `delivery`: one truck on an order line: quantity, delivered_on, status (RECORDED/CONFIRMED/DISPUTED), checked by/at, latitude, longitude
 - `payment`: project, order OR milestone, amount, paid_on, mode, kind (ADVANCE/PART/FINAL), reference, note
@@ -188,8 +199,8 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V11`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
-`alerts.unconfirmed-days` (1 to 30, default 2). Stage plans are in the `stage_template` table.
+Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V14`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
+`alerts.unconfirmed-days` (1 to 30, default 2), `rbac.lead` (extra permissions of a site lead). Stage plans are in the `stage_template` table.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
 - Every row is validated at startup; the app won't start if any are wrong.
@@ -263,8 +274,9 @@ GitHub Actions builds and tests both apps on every push to `main` and on pull re
 
 ## Status
 
-Backend: login, projects, people with invited / joined, suppliers, stage plan with gates, agreed payment terms, orders
-with per-truck deliveries (location, checks, recounts) and bills with amounts, payments, photo and PDF attachments (local
+Backend: login, projects (set up by the owner or the contractor), people with invited / joined, suppliers, stage plan with gates, agreed payment terms, orders
+with per-truck deliveries (location, checks, recounts, or logged on arrival with no order) and bills with amounts,
+payments kept by whoever's money it is (owner or contractor, by contract type), photo and PDF attachments (local
 or S3 storage), the contractor's daily log with stock left, mismatch alerts, a daily owner summary (in the app) and a
 full history of changes.
 Frontend: every built backend feature has a screen (phone + desktop). Features get added step by step.

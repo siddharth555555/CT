@@ -102,7 +102,7 @@ public class AttachmentService {
      */
     @Transactional
     public AttachmentResponse addBill(Long projectId, Long orderId, Long lineId, MultipartFile file) {
-        PurchaseOrder order = orderService.visibleOrder(projectId, orderId);
+        PurchaseOrder order = orderService.requireRates(projectId, orderService.visibleOrder(projectId, orderId));
         order.line(lineId);
         requireOpen(order);
         requireRoom(attachments.countByOrderLineIdAndRemovedAtIsNull(lineId));
@@ -201,7 +201,8 @@ public class AttachmentService {
                 requireOpen(order, order.delivery(attachment.getDeliveryId()));
             }
             case BILL -> {
-                requireOpen(orderService.visibleOrderOfLine(projectId, attachment.getOrderLineId()));
+                requireOpen(orderService.requireRates(projectId,
+                        orderService.visibleOrderOfLine(projectId, attachment.getOrderLineId())));
             }
             case SIGN_OFF -> requireOpen(stages.getOrThrow(attachment.getStageId(), projectId));
             case PAYMENT_REQUEST -> requireOpen(milestones.getOrThrow(attachment.getMilestoneId(), projectId));
@@ -221,7 +222,7 @@ public class AttachmentService {
             if (attachment.getDeliveryId() != null) {
                 orderService.visibleOrderOfDelivery(projectId, attachment.getDeliveryId());
             } else {
-                orderService.visibleOrderOfLine(projectId, attachment.getOrderLineId());
+                orderService.requireRates(projectId, orderService.visibleOrderOfLine(projectId, attachment.getOrderLineId()));
             }
         } else if (!access.has(projectId, Permission.VIEW_PROJECT)) {
             throw new ApiException(ErrorCode.ACCESS_DENIED);

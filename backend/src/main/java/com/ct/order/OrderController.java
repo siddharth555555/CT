@@ -8,6 +8,7 @@ import com.ct.order.dto.CreateOrderRequest;
 import com.ct.order.dto.DeliveryRequest;
 import com.ct.order.dto.OrderResponse;
 import com.ct.order.dto.StockResponse;
+import com.ct.order.dto.TruckArrivedRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import org.springframework.http.HttpStatus;
@@ -68,14 +69,15 @@ public class OrderController {
         return orderService.get(projectId, orderId);
     }
 
+    /** The supplier, the owner, or whoever placed it for a supplier not on the app yet (checked in the service). */
     @PostMapping("/orders/{orderId}/accept")
-    @PreAuthorize("@access.can(#projectId, 'RESPOND_ORDER')")
+    @PreAuthorize("@access.can(#projectId, 'RESPOND_ORDER') or @access.can(#projectId, 'PLACE_ORDER')")
     public OrderResponse accept(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId) {
         return orderService.accept(projectId, orderId);
     }
 
     @PostMapping("/orders/{orderId}/reject")
-    @PreAuthorize("@access.can(#projectId, 'RESPOND_ORDER')")
+    @PreAuthorize("@access.can(#projectId, 'RESPOND_ORDER') or @access.can(#projectId, 'PLACE_ORDER')")
     public OrderResponse reject(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId) {
         return orderService.reject(projectId, orderId);
     }
@@ -84,6 +86,15 @@ public class OrderController {
     @PreAuthorize("@access.can(#projectId, 'PLACE_ORDER')")
     public OrderResponse cancel(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId) {
         return orderService.cancel(projectId, orderId);
+    }
+
+    /** A truck logged as it arrives, with no order before: creates the order and the truck together. */
+    @PostMapping("/deliveries")
+    @PreAuthorize("@access.can(#projectId, 'RECORD_DELIVERY')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public OrderResponse truckArrived(@PathVariable @Positive Long projectId,
+                                      @Valid @RequestBody TruckArrivedRequest request) {
+        return orderService.truckArrived(projectId, request);
     }
 
     /** One truck unloading; latitude/longitude (both or neither) record where the phone was. */

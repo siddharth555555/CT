@@ -30,6 +30,7 @@ public class ConfigService {
     static final String TOKEN_TTL_DAYS = "auth.token-ttl-days";
     static final String PUBLIC_PATHS = "auth.public-paths";
     static final String ROLE_PREFIX = "rbac.role.";
+    static final String LEAD_PERMISSIONS = "rbac.lead";
     static final String SUPPLY_ITEMS = "supply.items";
     static final String PROJECT_ATTRIBUTES = "project.attributes";
     static final String SUPPLY_UNITS = "supply.units";
@@ -111,6 +112,21 @@ public class ConfigService {
                     permissions.add(Permission.valueOf(name));
                 } catch (IllegalArgumentException e) {
                     log.warn("Ignoring unknown permission '{}' in {}{}", name, ROLE_PREFIX, role);
+                }
+            }
+        });
+        return permissions;
+    }
+
+    /** Extra permissions for a site lead (the contractor who set up the site). Unknown names grant nothing. */
+    public Set<Permission> leadPermissions() {
+        Set<Permission> permissions = EnumSet.noneOf(Permission.class);
+        repository.findByConfigKey(LEAD_PERMISSIONS).ifPresent(row -> {
+            for (String name : splitList(row.getConfigValue())) {
+                if (isEnumName(Permission.class, name)) {
+                    permissions.add(Permission.valueOf(name));
+                } else {
+                    log.warn("Ignoring unknown permission '{}' in {}", name, LEAD_PERMISSIONS);
                 }
             }
         });
@@ -226,6 +242,14 @@ public class ConfigService {
                 if (!isEnumName(Permission.class, permission)) {
                     errors.add("unknown permission '" + permission + "' in " + row.getKey());
                 }
+            }
+        }
+        if (!rows.containsKey(LEAD_PERMISSIONS)) {
+            errors.add(LEAD_PERMISSIONS + " is missing");
+        }
+        for (String permission : splitList(rows.get(LEAD_PERMISSIONS))) {
+            if (!isEnumName(Permission.class, permission)) {
+                errors.add("unknown permission '" + permission + "' in " + LEAD_PERMISSIONS);
             }
         }
         for (Role role : Role.values()) {

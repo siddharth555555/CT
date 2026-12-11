@@ -84,7 +84,8 @@ export default function TermsDetail({ projectId, role, me, milestoneId }: { proj
               ))}
             </ul>
           )}
-          {role === 'OWNER' && m.money?.status !== 'PAID' && <PayTerms projectId={projectId} m={m} onSaved={reload} />}
+          {(role === 'OWNER' || m.payeeUserId === me) && m.money?.status !== 'PAID' && m.status !== 'PROPOSED'
+            && <PayTerms projectId={projectId} m={m} received={role !== 'OWNER'} onSaved={reload} />}
         </section>
       )}
 
@@ -97,7 +98,8 @@ export default function TermsDetail({ projectId, role, me, milestoneId }: { proj
 }
 
 /** Owner records money paid against agreed terms: advance before approval, final once approved. */
-function PayTerms({ projectId, m, onSaved }: { projectId: number; m: Milestone; onSaved: () => void }) {
+/** The owner records a payment; the payee (`received`) records one he got, e.g. cash on site. */
+function PayTerms({ projectId, m, received, onSaved }: { projectId: number; m: Milestone; received: boolean; onSaved: () => void }) {
   const [amount, setAmount] = useState(String(m.money?.balance ?? m.amount))
   const [mode, setMode] = useState(paymentModes[0][0])
   const [on, setOn] = useState(todayIso())
@@ -110,7 +112,7 @@ function PayTerms({ projectId, m, onSaved }: { projectId: number; m: Milestone; 
   }
   return (
     <details>
-      <summary>Record a payment</summary>
+      <summary>{received ? 'Record a payment you received' : 'Record a payment'}</summary>
       <form className="form" onSubmit={submit}>
         <div className="pair">
           <label>Amount (₹)<input type="number" min={1} step="any" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>

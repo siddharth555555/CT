@@ -49,7 +49,7 @@ public class PaymentController {
      * values (comma-separated).
      */
     @GetMapping
-    @PreAuthorize("@access.can(#projectId, 'VIEW_PAYMENTS')")
+    @PreAuthorize("@access.can(#projectId, 'VIEW_PAYMENTS') or @access.can(#projectId, 'RECORD_PAYMENT')")
     public PageResponse<PaymentResponse> list(@PathVariable @Positive Long projectId,
                                               @Valid @ModelAttribute ListParams params,
                                               @RequestParam(required = false) @Size(max = 30) String mode,

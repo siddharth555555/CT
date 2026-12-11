@@ -16,16 +16,17 @@ import java.util.TreeMap;
  * A project's full details, for members with VIEW_PROJECT.
  *
  * @param myRole     the caller's role on this project
+ * @param siteLead   the caller set the site up as its contractor (extra rights from config rbac.lead)
  * @param attributes display-only details, sorted by name
  */
-public record ProjectDetailResponse(Long id, String name, Role myRole, ProjectType projectType,
+public record ProjectDetailResponse(Long id, String name, Role myRole, boolean siteLead, ProjectType projectType,
                                     ContractType contractType, BigDecimal budget, BigDecimal contractValue,
                                     Integer floors, ProjectStatus status,
                                     LocalDate startDate, LocalDate targetEndDate, Map<String, String> attributes,
                                     Instant createdAt) {
 
-    public static ProjectDetailResponse from(Project project, Role myRole) {
-        return new ProjectDetailResponse(project.getId(), project.getName(), myRole, project.getProjectType(),
+    public static ProjectDetailResponse from(Project project, Role myRole, boolean siteLead) {
+        return new ProjectDetailResponse(project.getId(), project.getName(), myRole, siteLead, project.getProjectType(),
                 project.getContractType(), project.getBudget(), project.getContractValue(), project.getFloors(),
                 project.getStatus(), project.getStartDate(),
                 project.getTargetEndDate(), new TreeMap<>(project.getAttributes()), project.getCreatedAt());

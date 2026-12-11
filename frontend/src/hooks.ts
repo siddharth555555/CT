@@ -162,3 +162,14 @@ export function usePaged<T>(load: (page: number) => Promise<Page<T>>, key: strin
     reload: useCallback(() => setTick((t) => t + 1), []),
   }
 }
+
+/** The phone's position, or undefined if it isn't shared within a few seconds (saving never waits on it). */
+export function here(): Promise<{ latitude: number; longitude: number } | undefined> {
+  if (!('geolocation' in navigator)) return Promise.resolve(undefined)
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ latitude: Number(p.coords.latitude.toFixed(6)), longitude: Number(p.coords.longitude.toFixed(6)) }),
+      () => resolve(undefined),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 })
+  })
+}

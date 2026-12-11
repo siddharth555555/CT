@@ -1,6 +1,6 @@
 /** "Your sites": every project you're a member of, plus a form to record a new one. */
 import { useState, type FormEvent } from 'react'
-import { api, type ProjectSummary, type ProjectType } from '../api'
+import { api, type ContractType, type ProjectSummary, type ProjectType } from '../api'
 import { go, useAction } from '../hooks'
 import { roleName } from '../format'
 import { ErrorText, Page } from '../ui'
@@ -37,6 +37,10 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
   const [type, setType] = useState<ProjectType>('NEW_BUILD')
   const [floors, setFloors] = useState('2')
   const [contract, setContract] = useState('')
+  const [contractType, setContractType] = useState<ContractType>('LABOUR_ONLY')
+  const [as, setAs] = useState<'OWNER' | 'CONTRACTOR'>('OWNER')
+  const [ownerPhone, setOwnerPhone] = useState('')
+  const [ownerName, setOwnerName] = useState('')
   const action = useAction()
 
   const submit = (e: FormEvent) => {
@@ -45,7 +49,8 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
       const p = await api.createProject({
         name: name.trim(), projectType: type,
         floors: type === 'NEW_BUILD' ? Number(floors) : undefined,
-        contractValue: contract ? Number(contract) : undefined,
+        contractValue: contract ? Number(contract) : undefined, contractType, myRole: as,
+        ...(as === 'CONTRACTOR' && ownerPhone.trim() ? { ownerPhone: ownerPhone.trim(), ownerName: ownerName.trim() || undefined } : {}),
       })
       onCreated()
       go(`/p/${p.id}`)
@@ -56,6 +61,12 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
     <details className="panel">
       <summary>Record a new site</summary>
       <form className="form" onSubmit={submit}>
+        <label>I am the
+          <select value={as} onChange={(e) => setAs(e.target.value as 'OWNER' | 'CONTRACTOR')}>
+            <option value="OWNER">Owner of this house</option>
+            <option value="CONTRACTOR">Contractor building it</option>
+          </select>
+        </label>
         <label>Name<input required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} placeholder="Sharma house" /></label>
         <div className="pair">
           <label>Type
@@ -70,6 +81,21 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
             </label>
           )}
         </div>
+        <label>Contract
+          <select value={contractType} onChange={(e) => setContractType(e.target.value as ContractType)}>
+            <option value="LABOUR_ONLY">Labour only (owner buys material)</option>
+            <option value="LABOUR_MATERIAL">Labour and material</option>
+            <option value="TURNKEY">Turnkey (fixed price, all in)</option>
+          </select>
+        </label>
+        {as === 'CONTRACTOR' && (
+          <div className="pair">
+            <label>Owner’s mobile<span className="hint">Optional. They get an invite.</span>
+              <input type="tel" value={ownerPhone} onChange={(e) => setOwnerPhone(e.target.value)} />
+            </label>
+            <label>Owner’s name<input maxLength={120} value={ownerName} onChange={(e) => setOwnerName(e.target.value)} /></label>
+          </div>
+        )}
         <label>Contract value (₹)<span className="hint">Optional</span>
           <input type="number" min={0} inputMode="numeric" value={contract} onChange={(e) => setContract(e.target.value)} />
         </label>

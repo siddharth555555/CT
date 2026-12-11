@@ -6,11 +6,11 @@
  */
 import { useState, type FormEvent } from 'react'
 import { api, type Delivery as Truck, type Order, type OrderLine, type PaymentKind, type Role } from '../api'
-import { useAction, useLoad } from '../hooks'
+import { here, useAction, useLoad } from '../hooks'
 import { day, deliveryName, itemName, unitName, modeName, orderStatusName, paymentModes, paymentStatusName, qty, rupees, todayIso } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 import { Attachments } from '../attachments'
-import { canCheckDelivery, canRecordDelivery, orderFilesOpen } from '../rules'
+import { canCheckDelivery, canRecordDelivery, orderFilesOpen, seesRates } from '../rules'
 
 export default function OrderDetail({ projectId, role, me, orderId }: { projectId: number; role: Role; me: number; orderId: number }) {
   const { data: order, error, reload } = useLoad(() => api.order(projectId, orderId), `order-${projectId}-${orderId}`)
@@ -36,8 +36,8 @@ export default function OrderDetail({ projectId, role, me, orderId }: { projectI
               <button className="btn" type="button" disabled={action.busy} onClick={() => act(() => api.orderAction(projectId, order.id, 'accept'))}>Accept order</button>
               <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.orderAction(projectId, order.id, 'reject'))}>Can’t supply</button>
             </>}
-            {/* An owner answers for a supplier who isn't on the app (contact only); the backend checks. */}
-            {role === 'OWNER' && <>
+            {/* The owner, or whoever placed it, answers for a supplier who isn't on the app yet; the backend checks. */}
+            {(role === 'OWNER' || order.placedBy === me) && <>
               <button className="btn quiet" type="button" disabled={action.busy} onClick={() => act(() => api.orderAction(projectId, order.id, 'accept'))}>Accept for supplier</button>
               <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.orderAction(projectId, order.id, 'cancel'))}>Cancel order</button>
             </>}
@@ -149,17 +149,6 @@ function FixCount({ projectId, order, line, truck, onSaved }: { projectId: numbe
   )
 }
 
-/** The phone's position, or undefined if it isn't shared within a few seconds (saving never waits on it). */
-function here(): Promise<{ latitude: number; longitude: number } | undefined> {
-  if (!('geolocation' in navigator)) return Promise.resolve(undefined)
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ latitude: Number(p.coords.latitude.toFixed(6)), longitude: Number(p.coords.longitude.toFixed(6)) }),
-      () => resolve(undefined),
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 })
-  })
-}
-
 /** Records one truck unloading, with where the phone is (if allowed) and the bill if it came with one. */
 function RecordTruck({ projectId, order, line, onSaved }: { projectId: number; order: Order; line: OrderLine; onSaved: () => void }) {
   const [quantity, setQuantity] = useState(String(line.quantity - line.deliveredQty))
@@ -189,10 +178,12 @@ function RecordTruck({ projectId, order, line, onSaved }: { projectId: number; o
           <label>Date<input type="date" required max={todayIso()} value={on} onChange={(e) => setOn(e.target.value)} /></label>
         </div>
         <label className="check"><input type="checkbox" checked={withPlace} onChange={(e) => setWithPlace(e.target.checked)} /> Add where I am now<span className="hint">Proof the truck reached the site. Your phone may ask first.</span></label>
-        <div className="pair">
-          <label>Bill number<span className="hint">Optional</span><input maxLength={60} value={billNo} onChange={(e) => setBillNo(e.target.value)} /></label>
-          <label>Bill amount (₹)<span className="hint">With GST</span><input type="number" min={0} step="any" disabled={!billNo.trim()} value={billAmount} onChange={(e) => setBillAmount(e.target.value)} /></label>
-        </div>
+        {seesRates(order) && (
+          <div className="pair">
+            <label>Bill number<span className="hint">Optional</span><input maxLength={60} value={billNo} onChange={(e) => setBillNo(e.target.value)} /></label>
+            <label>Bill amount (₹)<span className="hint">With GST</span><input type="number" min={0} step="any" disabled={!billNo.trim()} value={billAmount} onChange={(e) => setBillAmount(e.target.value)} /></label>
+          </div>
+        )}
         <button className="btn" type="submit" disabled={action.busy}>{action.busy ? 'Saving…' : 'Save truck'}</button>
         <ErrorText error={action.error} />
       </form>
@@ -210,6 +201,16 @@ function Bill({ projectId, order, line, role, me, onSaved }: { projectId: number
   const [billAmount, setBillAmount] = useState(line.billAmount != null ? String(line.billAmount) : '')
   const action = useAction()
   const editable = canRecordDelivery(role) && order.status !== 'CANCELLED' && order.status !== 'REJECTED'
+
+  // A contractor's own order: the bill's amount and file stay with him.
+  if (!seesRates(order)) {
+    return (
+      <p className="small num">
+        {line.billNo ? <>Bill {line.billNo}{line.billDate ? `, ${day(line.billDate)}` : ''}. </> : null}
+        <span className="muted">The contractor buys this material, so its rate and bill stay with him.</span>
+      </p>
+    )
+  }
 
   const submit = (e: FormEvent) => {
     e.preventDefault()

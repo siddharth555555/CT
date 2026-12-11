@@ -27,6 +27,7 @@ class ConfigServiceTest {
         rows.put("attachment.max-per-item", "10");
         rows.put("daily-log.edit-days", "1");
         rows.put("alerts.unconfirmed-days", "2");
+        rows.put("rbac.lead", "MANAGE_MEMBERS,EDIT_PROJECT");
         for (Role role : Role.values()) {
             rows.put("rbac.role." + role, "VIEW_PROJECT");
         }
@@ -36,6 +37,16 @@ class ConfigServiceTest {
     @Test
     void validRowsHaveNoErrors() {
         assertThat(ConfigService.validate(validRows())).isEmpty();
+    }
+
+    @Test
+    void checksLeadPermissions() {
+        Map<String, String> rows = validRows();
+        rows.put("rbac.lead", "MANAGE_MEMBERS,RULE_EVERYTHING");
+        assertThat(ConfigService.validate(rows)).anyMatch(error -> error.contains("'RULE_EVERYTHING' in rbac.lead"));
+
+        rows.remove("rbac.lead");
+        assertThat(ConfigService.validate(rows)).anyMatch(error -> error.contains("rbac.lead is missing"));
     }
 
     @Test

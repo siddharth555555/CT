@@ -15,6 +15,7 @@ import com.ct.config.ConfigService;
 import com.ct.milestone.Milestone;
 import com.ct.milestone.MilestoneRepository;
 import com.ct.milestone.MilestoneStatus;
+import com.ct.order.Buyer;
 import com.ct.order.PurchaseOrder;
 import com.ct.order.PurchaseOrderRepository;
 import com.ct.payment.dto.PaymentResponse;
@@ -24,6 +25,9 @@ import com.ct.project.ProjectRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
+import com.ct.security.CurrentUser;
+import jakarta.persistence.criteria.Join;
+import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import org.springframework.data.domain.Page;
@@ -53,11 +57,13 @@ public class PaymentService {
     private final ConfigService configService;
     private final EntityManager entityManager;
     private final AuditLog audit;
+    private final MoneyAccess money;
 
     public PaymentService(PaymentRepository payments, ProjectRepository projects, PurchaseOrderRepository orders,
                           MilestoneRepository milestones, ConfigService configService, EntityManager entityManager,
-                          AuditLog audit) {
+                          AuditLog audit, MoneyAccess money) {
         this.audit = audit;
+        this.money = money;
         this.payments = payments;
         this.projects = projects;
         this.orders = orders;
@@ -69,7 +75,10 @@ public class PaymentService {
     /**
      * Records a payment against exactly one order or milestone of the project.
      * Refused if the order is rejected/cancelled, the milestone isn't agreed yet, or the amount is more
-     * than the known balance.
+     * than the known balance. Only the side that buys an order pays it; payment terms are paid by the
+     * owner side, and their payee may record what he received (see {@link MoneyAccess}).
+     *
+     * @throws ApiException ACCESS_DENIED for an order or payment terms that aren't the caller's to pay
      */
     @Transactional
     public PaymentResponse record(Long projectId, RecordPaymentRequest request) {
@@ -84,12 +93,18 @@ public class PaymentService {
         PaymentSummary summary;
         if (request.orderId() != null) {
             order = orders.getOrThrow(request.orderId(), projectId);
+            if (!money.pays(projectId, order)) {
+                throw new ApiException(ErrorCode.ACCESS_DENIED);
+            }
             if (!order.isPayable()) {
                 throw new ApiException(ErrorCode.INVALID_ORDER_STATE);
             }
             summary = forOrder(order);
         } else {
             milestone = milestones.getOrThrow(request.milestoneId(), projectId);
+            if (!money.handles(projectId, milestone)) {
+                throw new ApiException(ErrorCode.ACCESS_DENIED);
+            }
             if (!milestone.isPayable()) {
                 throw new ApiException(ErrorCode.INVALID_MILESTONE_STATE);
             }
@@ -113,7 +128,8 @@ public class PaymentService {
     /**
      * Filtered page of the ledger, newest payment date first by default, with the total of every
      * matching payment. Search matches reference, note and the order number; the date range is on the
-     * payment date.
+     * payment date. Each side sees only its own money: the owner side its orders and all payment terms,
+     * the contractor his own orders and the payment terms he is paid on.
      */
     @Transactional(readOnly = true)
     public PageResponse<PaymentResponse> list(Long projectId, ListParams params, String mode, List<PaymentKind> kinds,
@@ -121,9 +137,20 @@ public class PaymentService {
         String text = params.text();
         String modeCode = mode == null ? null : Codes.require(mode, configService.paymentModes(),
                 ErrorCode.INVALID_PAYMENT_MODE);
+        Buyer side = money.side(projectId);
+        if (side == null) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED);
+        }
+        Long me = CurrentUser.id();
         Specification<Payment> spec = (root, query, cb) -> {
             List<Predicate> where = new ArrayList<>();
             where.add(cb.equal(root.get("project").get("id"), projectId));
+            Join<Payment, PurchaseOrder> order = root.join("order", JoinType.LEFT);
+            Join<Payment, Milestone> terms = root.join("milestone", JoinType.LEFT);
+            Predicate ownOrder = cb.equal(order.get("boughtBy"), side);
+            where.add(side == Buyer.OWNER
+                    ? cb.or(cb.isNull(order.get("id")), ownOrder)
+                    : cb.or(ownOrder, cb.equal(terms.get("payee").get("id"), me)));
             if (text != null) {
                 List<Predicate> any = new ArrayList<>(List.of(Specs.contains(cb, root.get("reference"), text),
                         Specs.contains(cb, root.get("note"), text)));
