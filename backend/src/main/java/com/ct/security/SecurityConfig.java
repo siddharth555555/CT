@@ -4,6 +4,7 @@ import com.ct.config.ConfigService;
 import com.ct.user.AppUserRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
@@ -18,7 +19,13 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.servlet.HandlerExceptionResolver;
+
+import java.time.Duration;
+import java.util.Arrays;
 
 import java.util.List;
 
@@ -30,6 +37,8 @@ import java.util.List;
  *   <li>Every other request needs a valid token whose version still matches the user's
  *       (so "logout everywhere" takes effect immediately).</li>
  *   <li>Project-level permissions are checked per endpoint with {@code @PreAuthorize}.</li>
+ *   <li>Browsers on another origin (the hosted frontend) may call the API only if that origin is listed
+ *       in {@code APP_CORS_ORIGINS}; empty means same-origin only, as in local dev behind the Vite proxy.</li>
  * </ul>
  */
 @Configuration
@@ -55,6 +64,7 @@ public class SecurityConfig {
                 (request, response, ex) -> exceptionResolver.resolveException(request, response, null, ex);
 
         http
+                .cors(cors -> {})
                 .csrf(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -72,6 +82,26 @@ public class SecurityConfig {
                                 .decoder(jwtService.decoder())
                                 .jwtAuthenticationConverter(tokenVersionCheck(users))));
         return http.build();
+    }
+
+    /**
+     * Origins allowed to call the API from a browser, comma-separated. Entries may use {@code *} as a
+     * wildcard (e.g. a host's preview URLs). The token travels in the Authorization header, not a cookie,
+     * so credentials are not allowed.
+     */
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource(@Value("${app.cors.allowed-origins:}") String origins) {
+        CorsConfiguration cors = new CorsConfiguration();
+        cors.setAllowedOriginPatterns(Arrays.stream(origins.split(","))
+                .map(String::trim)
+                .filter(origin -> !origin.isEmpty())
+                .toList());
+        cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        cors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+        cors.setMaxAge(Duration.ofHours(1));
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/**", cors);
+        return source;
     }
 
     /**

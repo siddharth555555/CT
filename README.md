@@ -21,7 +21,9 @@ mvn spring-boot:run                                    # run
 mvn verify                                             # build and test (uses in-memory H2)
 ```
 
-Environment variables: `APP_JWT_SECRET` (required, 32+ chars), `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE` (default 5).
+Environment variables: `APP_JWT_SECRET` (required, 32+ chars), `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE` (default 5),
+`DB_POOL_MIN_IDLE` (default 0), `DB_POOL_IDLE_TIMEOUT_MS` (default 60000), `PORT` (default 8080), `APP_CORS_ORIGINS` (browser origins allowed to call the API, comma-separated, `*` wildcard
+allowed; empty = same origin only, as in local dev behind the Vite proxy).
 
 **Attachment storage** (photos and PDFs). Default `APP_STORAGE_TYPE=local`: files go to `APP_STORAGE_DIR`
 (default `./data/files`, git-ignored). For hosting, `APP_STORAGE_TYPE=s3` with any S3-compatible bucket:
@@ -313,6 +315,28 @@ upload), `files.ts` (photos shrink to 1600 px JPEG in the browser before upload;
 Long lists (orders, payments, terms, agreements, documents) are filtered on the server; the stage plan (about 25 rows) in the browser.
 Buttons follow the backend rules, but the backend still decides; its error message is shown next to the button.
 
+## Hosting
+
+Backend + Postgres + file bucket on [Railway](https://railway.com), frontend on [Vercel](https://vercel.com).
+Both deploy from `main` on every push.
+
+- **Backend (Railway service, root `backend/`)** builds `backend/Dockerfile` (Maven build, then a Java 21 JRE image
+  running as a non-root user). Railway sets `PORT`; the health check is `GET /health`. Flyway migrates the database on
+  startup.
+- **Sleeping when idle (Railway serverless).** Required on Railway's Free plan, on for both the backend and Postgres.
+  A service sleeps after 5 minutes with no outbound traffic; the next request wakes it (the first one takes about
+  20-30 s while the JVM starts and wakes the database). The pool keeps no idle DB connections
+  (`DB_POOL_MIN_IDLE=0`, `DB_POOL_IDLE_TIMEOUT_MS=60000`) so open connections don't keep both awake.
+- **Postgres (Railway database, Postgres 18 template).** The backend reads it through reference variables:
+  `DB_URL=jdbc:postgresql://${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}`,
+  `DB_USER=${{Postgres.PGUSER}}`, `DB_PASSWORD=${{Postgres.PGPASSWORD}}`.
+- **Files (Railway bucket).** `APP_STORAGE_TYPE=s3`, bucket name, endpoint and keys come from the bucket's reference
+  variables, `APP_S3_PATH_STYLE=false`. The bucket is private; files are served only through the API.
+- **Frontend (Vercel project, root `frontend/`)** uses `frontend/vercel.json` (Vite build into `dist/`). Its build
+  env `VITE_API_URL` is the backend's public URL; the frontend's URLs go into the backend's `APP_CORS_ORIGINS`.
+- **Secrets set by hand in the Railway dashboard, never in the repo or chat:** `APP_JWT_SECRET`,
+  `MSGCENTRAL_CUSTOMER_ID`, `MSGCENTRAL_AUTH_TOKEN` (with `APP_OTP_PROVIDER=messagecentral`).
+
 ## CI
 
 GitHub Actions builds and tests both apps on every push to `main` and on pull requests.
@@ -325,3 +349,4 @@ payments kept by whoever's money it is (owner or contractor, by contract type), 
 or S3 storage), a searchable document vault per site with versions and private papers, the contractor's daily log with stock left, mismatch alerts, a daily owner summary (in the app) and a
 full history of changes.
 Frontend: every built backend feature has a screen (phone + desktop). Features get added step by step.
+Hosting: backend, Postgres and file bucket on Railway; frontend on Vercel (see Hosting).
