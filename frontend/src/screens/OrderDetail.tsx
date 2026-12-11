@@ -10,9 +10,11 @@ import { here, useAction, useLoad } from '../hooks'
 import { day, deliveryName, itemName, unitName, modeName, orderStatusName, paymentModes, paymentStatusName, qty, rupees, todayIso } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 import { Attachments } from '../attachments'
-import { canCheckDelivery, canRecordDelivery, orderFilesOpen, seesRates } from '../rules'
+import { canCheckDelivery, canRecordDelivery, canRejectTruck, orderFilesOpen, seesRates } from '../rules'
 
-export default function OrderDetail({ projectId, role, me, orderId }: { projectId: number; role: Role; me: number; orderId: number }) {
+export default function OrderDetail({ projectId, role, me, orderId, completed }: {
+  projectId: number; role: Role; me: number; orderId: number; completed: boolean
+}) {
   const { data: order, error, reload } = useLoad(() => api.order(projectId, orderId), `order-${projectId}-${orderId}`)
   const action = useAction()
 
@@ -60,7 +62,7 @@ export default function OrderDetail({ projectId, role, me, orderId }: { projectI
                   ))}
                 </ol>
               )}
-              {open && canRecordDelivery(role) && l.deliveredQty < l.quantity && <RecordTruck projectId={projectId} order={order} line={l} onSaved={reload} />}
+              {open && !completed && canRecordDelivery(role) && l.deliveredQty < l.quantity && <RecordTruck projectId={projectId} order={order} line={l} onSaved={reload} />}
               {l.deliveredQty > 0 && <Bill projectId={projectId} order={order} line={l} role={role} me={me} onSaved={reload} />}
             </li>
           ))}
@@ -94,8 +96,9 @@ export default function OrderDetail({ projectId, role, me, orderId }: { projectI
 }
 
 /**
- * One truck: how much, when, where it was recorded, its photos and the site's check. The site confirms or
- * disputes it; whoever records deliveries can fix the count until it is confirmed.
+ * One truck: how much, when, where it was recorded, its photos and the site's check. The site confirms
+ * (once the truck has a photo) or disputes it; the owner can still reject a confirmed truck. Whoever records
+ * deliveries can fix the count until it is confirmed.
  */
 function TruckRow({ n, truck, line, order, projectId, role, me, onChanged }: {
   n: number; truck: Truck; line: OrderLine; order: Order; projectId: number; role: Role; me: number; onChanged: () => void
@@ -114,8 +117,15 @@ function TruckRow({ n, truck, line, order, projectId, role, me, onChanged }: {
       </p>
       {truck.status === 'RECORDED' && canCheckDelivery(role) && (
         <div className="btns">
-          <button className="btn" type="button" disabled={action.busy} onClick={() => act(() => api.checkDelivery(projectId, order.id, truck.id, true))}>Count is right</button>
+          <button className="btn" type="button" disabled={action.busy || truck.attachments.length === 0} onClick={() => act(() => api.checkDelivery(projectId, order.id, truck.id, true))}>Count is right</button>
           <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.checkDelivery(projectId, order.id, truck.id, false))}>Dispute</button>
+          {truck.attachments.length === 0 && <span className="small muted">Add a photo of the truck first.</span>}
+        </div>
+      )}
+      {canRejectTruck(role, truck) && (
+        <div className="btns">
+          <button className="btn secondary" type="button" disabled={action.busy} onClick={() => act(() => api.checkDelivery(projectId, order.id, truck.id, false))}>Reject truck</button>
+          <span className="small muted">Sends it back as disputed; the dealer can recount.</span>
         </div>
       )}
       <ErrorText error={action.error} />

@@ -119,6 +119,18 @@ public class Project extends BaseEntity {
         }
     }
 
+    /** The handover is done: the site is COMPLETED (an owner or site lead can set it back to ACTIVE). */
+    public void complete() {
+        status = ProjectStatus.COMPLETED;
+    }
+
+    /** @throws ApiException PROJECT_COMPLETED once the site is handed over: no new orders or trucks */
+    public void requireNotCompleted() {
+        if (status == ProjectStatus.COMPLETED) {
+            throw new ApiException(ErrorCode.PROJECT_COMPLETED);
+        }
+    }
+
     public String getName() {
         return name;
     }

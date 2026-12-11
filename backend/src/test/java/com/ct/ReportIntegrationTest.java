@@ -78,6 +78,7 @@ class ReportIntegrationTest extends ApiTestSupport {
                 .andExpect(jsonPath("$[2].orderId").value(orderId));
 
         // Checking the cement clears its alert; overuse stays
+        truckPhoto(supervisor, projectId, orderId, cementTruck);
         deliveryAction(supervisor, projectId, orderId, cementTruck, "confirm").andExpect(status().isOk());
         alerts(owner, projectId)
                 .andExpect(jsonPath("$", hasSize(2)))

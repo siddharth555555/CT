@@ -10,7 +10,9 @@ import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 import { readyOn, stageFilesOpen } from '../rules'
 import { Attachments } from '../attachments'
 
-export default function StageDetail({ projectId, role, me, stageId }: { projectId: number; role: Role; me: number; stageId: number }) {
+export default function StageDetail({ projectId, role, me, stageId, onChanged }: {
+  projectId: number; role: Role; me: number; stageId: number; onChanged: () => void
+}) {
   const { data, error, reload } = useLoad(
     () => Promise.all([api.stages(projectId), api.milestones(projectId, { size: 200 }).then((p) => p.items)]), `stage-${projectId}-${stageId}`)
   const action = useAction()
@@ -25,7 +27,8 @@ export default function StageDetail({ projectId, role, me, stageId }: { projectI
   const signedOff = !s.signoffRole || !!s.signedOffAt
   const mine = role === 'OWNER' || role === s.role
   const linked = milestones.filter((m) => m.stageId === s.id)
-  const act = (fn: () => Promise<unknown>) => void action.run(fn, reload)
+  // Handover done completes the site, so the site list (with its status) reloads too.
+  const act = (fn: () => Promise<unknown>) => void action.run(fn, () => { reload(); onChanged() })
 
   return (
     <Page back={{ href: `#/p/${projectId}/stages`, label: 'All stages' }} title={stageName(s)}

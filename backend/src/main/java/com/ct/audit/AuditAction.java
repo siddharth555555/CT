@@ -5,6 +5,7 @@ public enum AuditAction {
     CREATED,
     UPDATED,
     STARTED,
+    COMPLETED,
     ADDED,
     REMOVED,
     STATUS_CHANGED,

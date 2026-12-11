@@ -63,9 +63,13 @@ public class Delivery extends BaseEntity {
         this.longitude = longitude;
     }
 
-    /** Site confirms (true) or disputes (false). Only a RECORDED truck can be checked. */
-    void check(boolean ok, Long userId) {
-        if (status != DeliveryStatus.RECORDED) {
+    /**
+     * Site confirms (true) or disputes (false) a RECORDED truck. The owner may also dispute (reject) a truck
+     * already CONFIRMED, e.g. one a supervisor passed by mistake; it then counts as disputed again.
+     */
+    void check(boolean ok, Long userId, boolean byOwner) {
+        boolean ownerReject = !ok && byOwner && status == DeliveryStatus.CONFIRMED;
+        if (status != DeliveryStatus.RECORDED && !ownerReject) {
             throw new ApiException(ErrorCode.INVALID_DELIVERY_STATE);
         }
         status = ok ? DeliveryStatus.CONFIRMED : DeliveryStatus.DISPUTED;
