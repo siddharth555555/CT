@@ -1,6 +1,6 @@
 /**
- * The contractor's "used today" log (F18), built to be quick on a phone: every item on site is one
- * number box, with an optional note and site photos. Other roles see the same day read-only, and
+ * The contractor's "used today" log (F18), built to be quick on a phone: every item on site is a
+ * − and + stepper with the stock left under it, with an optional note and site photos. Other roles see the same day read-only, and
  * everyone sees past days below. Choose another day with `?date=yyyy-mm-dd`.
  */
 import { useState, type FormEvent } from 'react'
@@ -11,6 +11,7 @@ import { addDays, day, itemName, qty, todayIso, unitName, units } from '../forma
 import { canLogWork } from '../rules'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 import { Attachments } from '../attachments'
+import { Icon } from '../shell'
 
 const key = (i: { item: string; unit: string }) => `${i.item}|${i.unit}`
 
@@ -39,37 +40,41 @@ export default function DailyLog({ projectId, role, me, query }: { projectId: nu
         <button type="button" className="chip" aria-pressed={date === addDays(today, -1)} onClick={() => setQuery({ date: addDays(today, -1) })}>Yesterday</button>
       </div>
 
-      {canEdit
-        ? <LogForm key={`${date}-${log?.updatedAt ?? 'new'}`} projectId={projectId} date={date} log={log} stock={stock} extraItems={extraItems} onSaved={reload} />
-        : <LogView log={log} why={!canLogWork(role) ? undefined : project.status !== 'ACTIVE' ? 'Logging starts once site work has started.' : 'This day can’t be changed any more.'} />}
+      <div className="wide-row">
+        <div className="stack" style={{ gap: 20 }}>
+          {canEdit
+            ? <LogForm key={`${date}-${log?.updatedAt ?? 'new'}`} projectId={projectId} date={date} log={log} stock={stock} extraItems={extraItems} onSaved={reload} />
+            : <LogView log={log} why={!canLogWork(role) ? undefined : project.status !== 'ACTIVE' ? 'Logging starts once site work has started.' : 'This day can’t be changed any more.'} />}
 
-      {log && (
-        <section aria-labelledby="photos">
-          <h2 id="photos">Site photos</h2>
-          {log.attachments.length === 0 && !(canEdit && log.editable) && <p className="muted">No photos.</p>}
-          <Attachments projectId={projectId} me={me} title="Photos of the day" files={log.attachments}
-            open={canLogWork(role) && log.editable} after={reload} hint="Optional: show the work or the material used."
-            add={(file, name) => api.addDailyLogFile(projectId, date, file, name)} />
+          {log && (
+            <section aria-labelledby="photos">
+              <h2 id="photos">Site photos</h2>
+              {log.attachments.length === 0 && !(canEdit && log.editable) && <p className="muted">No photos.</p>}
+              <Attachments projectId={projectId} me={me} title="Photos of the day" files={log.attachments}
+                open={canLogWork(role) && log.editable} after={reload} hint="Optional: show the work or the material used."
+                add={(file, name) => api.addDailyLogFile(projectId, date, file, name)} />
+            </section>
+          )}
+        </div>
+
+        <section aria-labelledby="past">
+          <h2 id="past">Past days</h2>
+          <ErrorText error={past.error} />
+          {past.items.length === 0 ? (past.loading ? null : <p className="muted">Nothing logged yet.</p>) : (
+            <ul className="list">
+              {past.items.map((l) => (
+                <li key={l.id}>
+                  <a className="item" href={`#/p/${projectId}/log?date=${l.date}`} aria-current={l.date === date ? 'true' : undefined}>
+                    <span><strong>{day(l.date)}</strong>
+                      <span className="small muted num">{summary(l)}</span></span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+          <MoreButton shown={past.items.length} total={past.total} loading={past.loading} onMore={past.loadMore} />
         </section>
-      )}
-
-      <section aria-labelledby="past">
-        <h2 id="past">Past days</h2>
-        <ErrorText error={past.error} />
-        {past.items.length === 0 ? (past.loading ? null : <p className="muted">Nothing logged yet.</p>) : (
-          <ul className="list">
-            {past.items.map((l) => (
-              <li key={l.id}>
-                <a className="item" href={`#/p/${projectId}/log?date=${l.date}`} aria-current={l.date === date ? 'true' : undefined}>
-                  <span><strong>{day(l.date)}</strong>
-                    <span className="small muted num">{summary(l)}</span></span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
-        <MoreButton shown={past.items.length} total={past.total} loading={past.loading} onMore={past.loadMore} />
-      </section>
+      </div>
     </Page>
   )
 }
@@ -101,8 +106,13 @@ function LogView({ log, why }: { log: Log | null; why?: string }) {
   )
 }
 
+/** How much one tap of − or + changes: a bag at a time, sand and steel by 10, bricks by 100. */
+function stepFor(unit: string): number {
+  return unit === 'NOS' ? 100 : unit === 'CFT' || unit === 'KG' || unit === 'SQFT' || unit === 'RFT' ? 10 : 1
+}
+
 /**
- * One number box per item on site (from stock) plus anything already logged; "Something else" adds
+ * One − / number / + stepper per item on site, with the stock left under it and a warning past it (from stock) plus anything already logged; "Something else" adds
  * a row. Empty boxes are left out when saving. Saving sends the whole day.
  */
 function LogForm({ projectId, date, log, stock, extraItems, onSaved }: {
@@ -135,21 +145,33 @@ function LogForm({ projectId, date, log, stock, extraItems, onSaved }: {
 
   return (
     <form className="form panel" onSubmit={submit} aria-label="Material used">
-      <p className="small muted">Fill in only what was used. Leave the rest empty.</p>
+      <p className="small muted">Fill in only what was used. Leave the rest at 0.</p>
       {[...amounts.keys()].map((k) => {
         const [item, unit] = k.split('|')
         const stockLeft = left.get(k)
+        const value = Number(amounts.get(k)) || 0
+        const step = stepFor(unit)
+        const over = stockLeft !== undefined && value > Math.max(stockLeft, 0)
         return (
-          <label key={k} className="log-row">
-            <span>{itemName(item)}
-              {stockLeft !== undefined && <span className={`hint num${stockLeft < 0 ? ' waiting' : ''}`}> {qty(stockLeft)} {unitName(unit)} left</span>}
+          <div key={k} className="log-row">
+            <span>
+              <strong style={{ fontWeight: 600, fontSize: 17 }}>{itemName(item)}</strong>
+              {stockLeft !== undefined && (
+                <span className={`small num${over || stockLeft < 0 ? ' waiting' : ' muted'}`}>
+                  {over ? `More than in stock: only ${qty(stockLeft)} ${unitName(unit)} left` : `${qty(stockLeft)} ${unitName(unit)} left on site`}
+                </span>
+              )}
             </span>
-            <span className="log-qty">
-              <input type="number" inputMode="decimal" min={0} step="any" value={amounts.get(k)} aria-label={`${itemName(item)} used, in ${unitName(unit)}`}
-                onChange={(e) => set(k, e.target.value)} />
-              <span className="muted">{unitName(unit)}</span>
+            <span className="stepper">
+              <button type="button" aria-label={`${itemName(item)}: ${step} ${unitName(unit)} less`} onClick={() => set(k, String(Math.max(0, value - step)))}><Icon name="minus" /></button>
+              <span className="box">
+                <input type="number" inputMode="decimal" min={0} step="any" value={amounts.get(k)} className={over ? 'over' : undefined}
+                  aria-label={`${itemName(item)} used, in ${unitName(unit)}`} onChange={(e) => set(k, e.target.value)} />
+                <span className="unit" aria-hidden="true">{unitName(unit)}</span>
+              </span>
+              <button type="button" aria-label={`${itemName(item)}: ${step} ${unitName(unit)} more`} onClick={() => set(k, String(value + step))}><Icon name="plus" /></button>
             </span>
-          </label>
+          </div>
         )
       })}
 

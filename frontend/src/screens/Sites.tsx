@@ -1,33 +1,43 @@
-/** "Your sites": every project you're a member of, plus a form to record a new one. */
+/** "Your sites": a card per site with its status, and "New site", which opens a sheet: contractor or owner first. */
 import { useState, type FormEvent } from 'react'
 import { api, type ContractType, type ProjectSummary, type ProjectType } from '../api'
 import { go, useAction } from '../hooks'
 import { roleName } from '../format'
 import { ErrorText, Page } from '../ui'
+import { Icon, Sheet } from '../shell'
+
+const statusWord = { PLANNING: 'Planning', ACTIVE: 'Work going on', ON_HOLD: 'On hold', COMPLETED: 'Handed over' } as const
+const statusTone = { PLANNING: 'good', ACTIVE: 'going', ON_HOLD: '', COMPLETED: 'good' } as const
 
 export default function Sites({ projects, onCreated }: { projects: ProjectSummary[]; onCreated: () => void }) {
   const sites = projects.filter((p) => p.myRole !== 'SUPPLIER')
   const supplies = projects.length > sites.length
+  const [open, setOpen] = useState(false)
+  const going = sites.filter((p) => p.status === 'ACTIVE').length
+  const newSite = <button type="button" className="btn" onClick={() => setOpen(true)}><Icon name="plus" />New site</button>
 
   return (
-    <Page title="Your sites" sub={sites.length ? `${sites.length} ${sites.length === 1 ? 'site' : 'sites'}` : undefined}>
-      {sites.length === 0 && <p>No sites yet. Record your first one below.</p>}
-      <ul className="list">
+    <Page title="Your sites" actions={newSite}
+      sub={sites.length ? `${sites.length} ${sites.length === 1 ? 'site' : 'sites'}. ${going} with work going on.` : undefined}>
+      <div className="phone-only" style={{ flexDirection: 'column' }}>{newSite}</div>
+      {sites.length === 0 && <p>No sites yet. Set up your first one with New site.</p>}
+      <div className="two">
         {sites.map((p) => (
-          <li key={p.id}>
-            <a className="item" href={`#/p/${p.id}`}>
-              <span>
-                <strong>{p.name}</strong>
-                <span className="small muted">
-                  {p.projectType === 'RENOVATION' ? 'Renovation' : 'New build'}, {p.status === 'PLANNING' ? 'planning' : p.status === 'ACTIVE' ? 'work going on' : p.status?.toLowerCase().replace('_', ' ')}. You’re the {roleName[p.myRole].toLowerCase()}.
-                </span>
+          <a key={p.id} className="card" href={`#/p/${p.id}`} style={{ textDecoration: 'none', color: 'inherit', gap: 10 }}>
+            <span className="row" style={{ alignItems: 'flex-start' }}>
+              <span className="stack" style={{ gap: 2 }}>
+                <strong style={{ fontSize: 20, fontWeight: 700 }}>{p.name}</strong>
+                <span className="small muted">{p.projectType === 'RENOVATION' ? 'Renovation' : 'New build'}. You’re the {roleName[p.myRole].toLowerCase()}.</span>
               </span>
-            </a>
-          </li>
+              {p.status && <span className={`pill ${statusTone[p.status]}`}>{statusWord[p.status]}</span>}
+            </span>
+          </a>
         ))}
-      </ul>
+      </div>
       {supplies && <p><a href="#/supplier">Orders you supply</a></p>}
-      <NewSite onCreated={onCreated} />
+      <Sheet open={open} title="Set up a new site" onClose={() => setOpen(false)}>
+        <NewSite onCreated={() => { setOpen(false); onCreated() }} />
+      </Sheet>
     </Page>
   )
 }
@@ -58,15 +68,12 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
   }
 
   return (
-    <details className="panel">
-      <summary>Record a new site</summary>
       <form className="form" onSubmit={submit}>
-        <label>I am the
-          <select value={as} onChange={(e) => setAs(e.target.value as 'OWNER' | 'CONTRACTOR')}>
-            <option value="OWNER">Owner of this house</option>
-            <option value="CONTRACTOR">Contractor building it</option>
-          </select>
-        </label>
+        <fieldset className="choice">
+          <legend>On this site, you are the</legend>
+          <label><input type="radio" name="as" checked={as === 'CONTRACTOR'} onChange={() => setAs('CONTRACTOR')} /><strong>Contractor</strong><span>I build it</span></label>
+          <label><input type="radio" name="as" checked={as === 'OWNER'} onChange={() => setAs('OWNER')} /><strong>Owner</strong><span>It’s my house</span></label>
+        </fieldset>
         <label>Name<input required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} placeholder="Sharma house" /></label>
         <div className="pair">
           <label>Type
@@ -90,7 +97,7 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
         </label>
         {as === 'CONTRACTOR' && (
           <div className="pair">
-            <label>Owner’s mobile<span className="hint">Optional. They get an invite.</span>
+            <label>Owner’s mobile<span className="hint">Optional</span>
               <input type="tel" value={ownerPhone} onChange={(e) => setOwnerPhone(e.target.value)} />
             </label>
             <label>Owner’s name<input maxLength={120} value={ownerName} onChange={(e) => setOwnerName(e.target.value)} /></label>
@@ -99,9 +106,8 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
         <label>Contract value (₹)<span className="hint">Optional</span>
           <input type="number" min={0} inputMode="numeric" value={contract} onChange={(e) => setContract(e.target.value)} />
         </label>
-        <button className="btn" type="submit" disabled={action.busy}>Record site</button>
+        <button className="btn" type="submit" disabled={action.busy}>{as === 'CONTRACTOR' && ownerPhone.trim() ? 'Create site and invite' : 'Create site'}</button>
         <ErrorText error={action.error} />
       </form>
-    </details>
   )
 }

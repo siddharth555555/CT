@@ -38,40 +38,60 @@ export default function Stages({ projectId, role, query }: { projectId: number; 
     && (query.get('mine') !== 'true' || s.role === role || s.signoffRole === role)
     && (query.get('late') !== 'true' || isLate(s)))
 
+  const going = data.find((s) => s.status === 'IN_PROGRESS')
+  const goingReady = going && readyOn(going)
+  const pct = data.length ? Math.round((done / data.length) * 100) : 0
+
   return (
-    <Page back={{ href: `#/p/${projectId}`, label: 'Overview' }} title="Stages" sub={`${done} of ${data.length} done`}
+    <Page back={{ href: `#/p/${projectId}`, label: 'Overview' }} title="Stages"
       tabs={<ProjectTabs projectId={projectId} role={role} current="stages" />}>
+      <div className="stack">
+        <span className="num">{done} of {data.length} stages done</span>
+        <span className="bar" aria-hidden="true"><span className="good" style={{ width: `${pct}%` }} /></span>
+      </div>
+      {going && (
+        <a className="now" href={`#/p/${projectId}/stages/${going.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
+          <span><span className="small" style={{ fontWeight: 700, letterSpacing: '.4px' }}>IN PROGRESS</span>
+            <strong style={{ fontSize: 20 }}>{stageName(going)}</strong>
+            <span>Started {day(going.startedOn)}.{goingReady ? ` Can be marked done from ${day(goingReady)}.` : ''}{going.signoffRole ? ` Needs the ${roleName[going.signoffRole].toLowerCase()}’s check.` : ''}</span></span>
+        </a>
+      )}
       <FilterBar spec={spec} query={query} noun="stages" total={shown.length} />
       {shown.length === 0 && <p className="muted">No stages match.</p>}
-      {phases.map((phase) => {
-        const stages = shown.filter((s) => s.phase === phase)
-        if (stages.length === 0) return null
-        return (
-          <section key={phase} aria-labelledby={`ph-${phase}`}>
-            <h2 id={`ph-${phase}`}>{phaseName[phase]}</h2>
-            <ul className="list">
-              {stages.map((s) => {
-                const ready = readyOn(s)
-                const state = s.status === 'DONE' ? `Done ${day(s.completedOn)}`
-                  : s.status === 'IN_PROGRESS' ? (ready ? `Started ${day(s.startedOn)}, ready ${day(ready)}` : `Started ${day(s.startedOn)}`)
-                    : s.plannedStart ? `Planned ${day(s.plannedStart)}` : 'Not started'
-                return (
-                  <li key={s.id}>
-                    <a className="item" href={`#/p/${projectId}/stages/${s.id}`} style={{ justifyContent: 'space-between' }}>
-                      <span>
-                        <strong>{stageName(s)}</strong>
-                        <span className="small muted">{roleName[s.role]}{s.signoffRole ? `, checked by ${roleName[s.signoffRole].toLowerCase()}` : ''}</span>
-                        {isLate(s) && <span className="small waiting" style={{ display: 'block' }}>Late: planned to finish {day(s.plannedEnd)}</span>}
-                      </span>
-                      <span className={`small num ${s.status === 'DONE' ? 'good' : s.status === 'IN_PROGRESS' ? 'waiting' : 'muted'}`} style={{ textAlign: 'right' }}>{state}</span>
-                    </a>
-                  </li>
-                )
-              })}
-            </ul>
-          </section>
-        )
-      })}
+      <div className="two">
+        {phases.map((phase) => {
+          const stages = shown.filter((s) => s.phase === phase)
+          if (stages.length === 0) return null
+          const all = data.filter((s) => s.phase === phase)
+          return (
+            <section key={phase} className="card" aria-labelledby={`ph-${phase}`}>
+              <div className="head"><h2 id={`ph-${phase}`}>{phaseName[phase]}</h2>
+                <span className="aside num">{all.filter((s) => s.status === 'DONE').length} of {all.length} done</span></div>
+              <ul className="list">
+                {stages.map((s) => {
+                  const ready = readyOn(s)
+                  const when = s.status === 'DONE' ? `Done ${day(s.completedOn)}`
+                    : s.status === 'IN_PROGRESS' ? (ready ? `Started ${day(s.startedOn)}, ready ${day(ready)}` : `Started ${day(s.startedOn)}`)
+                      : s.plannedStart ? `Planned ${day(s.plannedStart)}` : ''
+                  const [tone, word] = s.status === 'DONE' ? ['good', 'Done'] : s.status === 'IN_PROGRESS' ? ['going', 'In progress'] : ['', 'Not started']
+                  return (
+                    <li key={s.id}>
+                      <a className="item" href={`#/p/${projectId}/stages/${s.id}`}>
+                        <span>
+                          <strong>{stageName(s)}</strong>
+                          <span className="small muted">{[when, `${roleName[s.role]}${s.signoffRole ? `, checked by ${roleName[s.signoffRole].toLowerCase()}` : ''}`].filter(Boolean).join(' · ')}</span>
+                          {isLate(s) && <span className="small waiting">Late: planned to finish {day(s.plannedEnd)}</span>}
+                        </span>
+                        <span className={`pill ${tone}`}>{word}</span>
+                      </a>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          )
+        })}
+      </div>
     </Page>
   )
 }

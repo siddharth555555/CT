@@ -1,5 +1,5 @@
 /** Business rules the screens share: stage readiness, whose turn it is on terms, round diffs, and the "Needs you" list. */
-import type { Agreement, Alert, Delivery, Member, Milestone, Negotiated, Order, OrderLine, Role, Stage } from './api'
+import type { Agreement, Alert, DailyLog, Delivery, Member, Milestone, Negotiated, Order, OrderLine, Role, Stage } from './api'
 import { addDays, day, itemName, qty, roleName, rupees, stageName, todayIso, unitName } from './format'
 
 /** Day the stage may be marked done (start + wait days), or null if it has no wait. */
@@ -228,4 +228,15 @@ export function alertNeed(projectId: number, a: Alert): Need {
         title: `Disputed ${itemName(a.item).toLowerCase()} delivery`, detail: `${from}: ${what}. Settle it with the supplier.` }
     : { key: `truck-${a.deliveryId}`, href, waiting: true,
         title: `${itemName(a.item)} delivery not checked`, detail: `${from}: ${what}, waiting since ${day(a.since)}.` }
+}
+
+/**
+ * Average use per logged day of each item ("CEMENT|BAG" → 18), over the logs given (the latest week of logs).
+ * Days with nothing used still count, so a slow week shows a slow rate. Drives "about N days left" on stock.
+ */
+export function perDayUse(logs: DailyLog[]): Map<string, number> {
+  const total = new Map<string, number>()
+  for (const l of logs) for (const i of l.items) total.set(`${i.item}|${i.unit}`, (total.get(`${i.item}|${i.unit}`) ?? 0) + i.quantity)
+  const days = Math.max(logs.length, 1)
+  return new Map([...total].map(([k, v]) => [k, Math.round((v / days) * 10) / 10]))
 }

@@ -1,6 +1,6 @@
 /** Small shared hooks: hash routing, loading data, and running an action with its error. */
-import { useCallback, useEffect, useState } from 'react'
-import { ApiError, type Page } from './api'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { ApiError, type Page, type ProjectSummary, type Role, type User } from './api'
 
 export interface Route {
   /** "#/p/3/orders/14?q=x" → ["p", "3", "orders", "14"] */
@@ -173,3 +173,16 @@ export function here(): Promise<{ latitude: number; longitude: number } | undefi
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 })
   })
 }
+
+/** What every screen knows about where it is: who is signed in, their sites, the open site and their role on it. */
+export interface Shell {
+  user: User
+  sites: ProjectSummary[]
+  projectId?: number
+  role?: Role
+  isSupplier: boolean
+  onLogout: () => void
+}
+
+export const ShellContext = createContext<Shell | null>(null)
+export const useShell = () => useContext(ShellContext)

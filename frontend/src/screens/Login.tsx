@@ -9,6 +9,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, session, type CodePurpose, type LoginResponse, type OtpSent, type User } from '../api'
 import { messageOf } from '../hooks'
 import { ErrorText } from '../ui'
+import { Logo } from '../shell'
 
 type Mode = 'login' | 'signup'
 
@@ -93,9 +94,9 @@ export default function Login({ onDone }: { onDone: (user: User) => void }) {
   }
 
   const intro = (
-    <div>
-      <h1>CT</h1>
-      <p className="muted" style={{ marginTop: 8 }}>Track your house being built: stages, orders and payments in one place.</p>
+    <div className="stack" style={{ gap: 16 }}>
+      <div className="brand"><Logo size={56} label="CT logo" /><span><strong>CT: Construction Tracker</strong><span>One record of the build for contractor and owner</span></span></div>
+      <p className="muted">Track your house being built: stages, material and payments in one place.</p>
     </div>
   )
 
@@ -103,7 +104,7 @@ export default function Login({ onDone }: { onDone: (user: User) => void }) {
     return (
       <main className="login">
         {intro}
-        <form className="form" onSubmit={saveName}>
+        <form className="form panel" onSubmit={saveName}>
           <h2>What's your name?</h2>
           <p className="muted">People on your sites will see it.</p>
           <label>Your name
@@ -121,7 +122,7 @@ export default function Login({ onDone }: { onDone: (user: User) => void }) {
   return (
     <main className="login">
       {intro}
-      <form className="form" onSubmit={submit}>
+      <form className="form panel" onSubmit={submit}>
         <h2>{signup ? 'Sign up' : 'Log in'}</h2>
         {signup && (
           <label>Your name
