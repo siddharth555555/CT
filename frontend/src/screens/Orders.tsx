@@ -13,7 +13,9 @@ import { canRecordDelivery, trucksToCheck } from '../rules'
 
 const statuses: OrderStatus[] = ['PLACED', 'ACCEPTED', 'PARTLY_DELIVERED', 'DELIVERED', 'REJECTED', 'CANCELLED']
 
-export default function Orders({ projectId, role, query }: { projectId: number; role: Role; me: number; query: URLSearchParams }) {
+export default function Orders({ projectId, role, query, completed }: {
+  projectId: number; role: Role; me: number; query: URLSearchParams; completed: boolean
+}) {
   const { data, error } = useLoad(
     () => Promise.all([api.stock(projectId), api.suppliers(projectId).catch(() => [])]),
     `orders-${projectId}`)
@@ -29,7 +31,7 @@ export default function Orders({ projectId, role, query }: { projectId: number; 
   if (!data) return <Loading error={error} />
   const [stock, suppliers] = data
   const orders = list.items
-  const canOrder = role !== 'VIEWER' && role !== 'SUPPLIER'
+  const canOrder = role !== 'VIEWER' && role !== 'SUPPLIER' && !completed
 
   return (
     <Page back={{ href: `#/p/${projectId}`, label: 'Overview' }} title="Orders and stock"
@@ -39,7 +41,8 @@ export default function Orders({ projectId, role, query }: { projectId: number; 
         <StockTable stock={stock} />
       </section>
 
-      {role !== 'SUPPLIER' && canRecordDelivery(role) && suppliers.length > 0 && <TruckArrived projectId={projectId} suppliers={suppliers} />}
+      {completed && <p className="panel muted">This site is handed over. No new orders or trucks.</p>}
+      {!completed && role !== 'SUPPLIER' && canRecordDelivery(role) && suppliers.length > 0 && <TruckArrived projectId={projectId} suppliers={suppliers} />}
 
       <section aria-labelledby="orders">
         <h2 id="orders">Orders</h2>
