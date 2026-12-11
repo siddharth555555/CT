@@ -11,7 +11,7 @@ import { addDays, day, itemName, qty, todayIso, unitName, units } from '../forma
 import { canLogWork } from '../rules'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 import { Attachments } from '../attachments'
-import { Icon } from '../shell'
+import { Icon, Select } from '../shell'
 
 const key = (i: { item: string; unit: string }) => `${i.item}|${i.unit}`
 
@@ -179,15 +179,15 @@ function LogForm({ projectId, date, log, stock, extraItems, onSaved }: {
         <summary>Something else</summary>
         <div className="pair">
           <label>Item
-            <select value={extra.item} onChange={(e) => setExtra({ ...extra, item: e.target.value })}>
+            <Select value={extra.item} onChange={(v) => setExtra({ ...extra, item: v })}>
               <option value="">Choose</option>
               {extraItems.map((it) => <option key={it} value={it}>{itemName(it)}</option>)}
-            </select>
+            </Select>
           </label>
           <label>Unit
-            <select value={extra.unit} onChange={(e) => setExtra({ ...extra, unit: e.target.value })}>
+            <Select value={extra.unit} onChange={(v) => setExtra({ ...extra, unit: v })}>
               {units.map((u) => <option key={u} value={u}>{unitName(u)}</option>)}
-            </select>
+            </Select>
           </label>
         </div>
         <button className="btn secondary" type="button" style={{ marginTop: 8 }} disabled={!extra.item} onClick={addRow}>Add row</button>

@@ -8,7 +8,8 @@ export type Role = 'OWNER' | 'VIEWER' | 'CONTRACTOR' | 'ARCHITECT' | 'ENGINEER' 
 export type ProjectType = 'NEW_BUILD' | 'RENOVATION'
 export type ProjectStatus = 'PLANNING' | 'ACTIVE' | 'ON_HOLD' | 'COMPLETED'
 export type StagePhase = 'PLANNING' | 'STRUCTURE' | 'FINISHING' | 'HANDOVER'
-export type StageStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'DONE'
+/** SKIPPED: taken out of this site's plan by the owner or site lead; can be brought back. */
+export type StageStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'DONE' | 'SKIPPED'
 export type MilestoneStatus = 'PROPOSED' | 'AGREED' | 'DECLINED' | 'WITHDRAWN' | 'REQUESTED' | 'APPROVED' | 'REJECTED'
 export type AgreementStatus = 'PROPOSED' | 'AGREED' | 'DECLINED' | 'WITHDRAWN'
 export type OrderStatus = 'PLACED' | 'ACCEPTED' | 'PARTLY_DELIVERED' | 'DELIVERED' | 'REJECTED' | 'CANCELLED'
@@ -47,8 +48,9 @@ export interface Project {
 export interface Member { memberId: number; userId: number; phone: string; name: string | null; role: Role; addedAt: string; joined: boolean }
 export interface ProjectSupplier { supplierId: number; phone: string; name: string | null; items: string[]; joined: boolean; addedAt: string }
 export interface MySupplier { supplierId: number; phone: string; name: string | null; items: string[]; projects: { id: number; name: string }[] }
+/** `name`: the stage's own name (added or renamed); null = the standard name for its code. */
 export interface Stage {
-  id: number; phase: StagePhase; stageCode: string; floor: number | null; seq: number; role: Role
+  id: number; phase: StagePhase; stageCode: string; name: string | null; floor: number | null; seq: number; role: Role
   signoffRole: Role | null; waitDays: number; status: StageStatus; startedOn: string | null
   completedOn: string | null; plannedStart: string | null; plannedEnd: string | null
   signedOffBy: number | null; signedOffAt: string | null; attachments: Attachment[]
@@ -62,7 +64,7 @@ export interface Negotiated {
 }
 export interface Milestone extends Negotiated {
   amount: number; payeeUserId: number; payeeName: string | null
-  stageId: number | null; stageCode: string | null; stageFloor: number | null; status: MilestoneStatus
+  stageId: number | null; stageCode: string | null; stageFloor: number | null; stageName: string | null; status: MilestoneStatus
   requestedBy: number | null; money: Money | null; attachments: Attachment[]
 }
 export interface Agreement extends Negotiated {
@@ -70,7 +72,7 @@ export interface Agreement extends Negotiated {
 }
 export interface TermsRound {
   id: number; roundNo: number; proposedBy: number | null; title: string; amount: number | null
-  stageId: number | null; stageCode: string | null; stageFloor: number | null; terms: string | null
+  stageId: number | null; stageCode: string | null; stageFloor: number | null; stageName: string | null; terms: string | null
   note: string | null; sentAt: string
 }
 /** One page of a filtered list; sum is the total amount over all matches (money lists only). */
@@ -128,7 +130,7 @@ export interface Summary {
   date: string; log: DailyLog | null
   /** Trucks that arrived that day. */
   deliveries: { orderId: number; lineId: number; deliveryId: number; supplierName: string | null; item: string; unit: string; quantity: number; status: DeliveryStatus }[]
-  stages: { id: number; stageCode: string; floor: number | null; status: StageStatus; started: boolean; finished: boolean }[]
+  stages: { id: number; stageCode: string; name: string | null; floor: number | null; status: StageStatus; started: boolean; finished: boolean }[]
   payments: Payment[] | null; paidTotal: number | null; alerts: Alert[]
 }
 
@@ -248,6 +250,8 @@ export type CodePurpose = 'LOGIN' | 'SIGNUP'
 export interface OtpSent { codeLength: number; resendInSeconds: number; expiresInMinutes: number }
 export type TermsAction = 'accept' | 'decline' | 'withdraw'
 export interface DeliveryBody { quantity: number; deliveredOn?: string; latitude?: number; longitude?: number; billNo?: string; billDate?: string; billAmount?: number }
+/** A stage to add (floor and afterStageId used on add only) or a stage's new details. */
+export interface StageBody { name: string; role: Role; signoffRole?: Role; waitDays: number; floor?: number; afterStageId?: number }
 export interface MilestoneBody { title: string; amount: number; payeeUserId: number; stageId?: number; terms?: string; note?: string }
 export interface AgreementBody { partyUserId?: number; title: string; terms: string; amount?: number; note?: string }
 
@@ -286,6 +290,12 @@ export const api = {
   setStageStatus: (id: number, stageId: number, status: StageStatus) =>
     request<Stage>('PUT', `${p(id)}/stages/${stageId}`, { status }),
   signOff: (id: number, stageId: number) => request<Stage>('POST', `${p(id)}/stages/${stageId}/sign-off`),
+  /** Owner or site lead: fit the plan to the job. Remove marks the stage SKIPPED; restore brings it back. */
+  addStage: (id: number, body: StageBody) => request<Stage>('POST', `${p(id)}/stages`, body),
+  editStage: (id: number, stageId: number, body: StageBody) => request<Stage>('PUT', `${p(id)}/stages/${stageId}/details`, body),
+  removeStage: (id: number, stageId: number) => request<Stage>('DELETE', `${p(id)}/stages/${stageId}`),
+  restoreStage: (id: number, stageId: number) => request<Stage>('POST', `${p(id)}/stages/${stageId}/restore`),
+  moveStage: (id: number, stageId: number, way: 'up' | 'down') => request<Stage>('POST', `${p(id)}/stages/${stageId}/move-${way}`),
 
   milestones: (id: number, query?: ListQuery) => request<Page<Milestone>>('GET', `${p(id)}/milestones${qs(query)}`),
   milestone: (id: number, milestoneId: number) => request<Milestone>('GET', `${p(id)}/milestones/${milestoneId}`),

@@ -7,6 +7,7 @@ import { useEffect, useId, useState } from 'react'
 import { setQuery } from './hooks'
 import { addDays, day, rupees, todayIso } from './format'
 import { keysOf, type FilterSpec } from './listing'
+import { Select } from './shell'
 
 function startOfWeek(today: string): string {
   const d = new Date(`${today}T00:00:00`)
@@ -92,19 +93,19 @@ export function FilterBar({ spec, query, noun, total, sum, loading }: {
       <div className={`filter-fields${open ? ' open' : ''}`} id={`${id}-fields`}>
         {spec.selects?.map((sel) => (
           <label key={sel.key}>{sel.label}
-            <select value={query.get(sel.key) ?? ''} onChange={(e) => setQuery({ [sel.key]: e.target.value })}>
+            <Select value={query.get(sel.key) ?? ''} onChange={(v) => setQuery({ [sel.key]: v })}>
               <option value="">All</option>
               {sel.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
+            </Select>
           </label>
         ))}
         {spec.dates && (
           <label>{spec.dates}
-            <select value={custom ? 'custom' : preset} onChange={(e) => choosePreset(e.target.value)}>
+            <Select value={custom ? 'custom' : preset} onChange={(v) => choosePreset(v)}>
               <option value="">Any time</option>
               {presets().map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
               <option value="custom">Pick dates</option>
-            </select>
+            </Select>
           </label>
         )}
         {spec.dates && (custom || preset === 'custom') && (
@@ -117,10 +118,10 @@ export function FilterBar({ spec, query, noun, total, sum, loading }: {
         )}
         {spec.sort && (
           <label>Order
-            <select value={query.get('sort') ?? 'newest'} onChange={(e) => setQuery({ sort: e.target.value === 'newest' ? undefined : e.target.value })}>
+            <Select value={query.get('sort') ?? 'newest'} onChange={(v) => setQuery({ sort: v === 'newest' ? undefined : v })}>
               <option value="newest">Newest first</option>
               <option value="oldest">Oldest first</option>
-            </select>
+            </Select>
           </label>
         )}
       </div>

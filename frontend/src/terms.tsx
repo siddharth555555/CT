@@ -9,6 +9,7 @@ import { useAction } from './hooks'
 import { day, rupees, stageName } from './format'
 import { diffLines, personName, type Turn } from './rules'
 import { ErrorText } from './ui'
+import { Select } from './shell'
 
 /**
  * One-line state for cards and the detail header. `closed` is what to say once the negotiation is
@@ -44,7 +45,7 @@ export function RoundHistory({ rounds, members, current }: { rounds: TermsRound[
         if (prev && prev.title !== r.title) changes.push(`Title: “${r.title}” (was “${prev.title}”)`)
         if (prev && prev.amount !== r.amount) changes.push(`Amount: ${rupees(r.amount) || 'none'} (was ${rupees(prev.amount) || 'none'})`)
         if (prev && prev.stageId !== r.stageId) {
-          const now = r.stageCode ? stageName({ stageCode: r.stageCode, floor: r.stageFloor }) : 'not tied to a stage'
+          const now = r.stageCode ? stageName({ stageCode: r.stageCode, floor: r.stageFloor, name: r.stageName }) : 'not tied to a stage'
           changes.push(`Paid when: ${now.toLowerCase()}`)
         }
         const textChanged = prev && (prev.terms ?? '') !== (r.terms ?? '')
@@ -62,7 +63,7 @@ export function RoundHistory({ rounds, members, current }: { rounds: TermsRound[
             ) : (
               <ul className="changes num">
                 <li>{r.title}{r.amount != null ? `, ${rupees(r.amount)}` : ''}</li>
-                {r.stageCode && <li>Paid when {stageName({ stageCode: r.stageCode, floor: r.stageFloor }).toLowerCase()} is done</li>}
+                {r.stageCode && <li>Paid when {stageName({ stageCode: r.stageCode, floor: r.stageFloor, name: r.stageName }).toLowerCase()} is done</li>}
               </ul>
             )}
           </li>
@@ -137,10 +138,10 @@ export function AnswerPanel({ turn, current, onAccept, onDecline, onWithdraw, on
           </label>
           {stages && (
             <label>Paid when this stage is done<span className="hint">Optional</span>
-              <select value={draft.stageId} onChange={(e) => setDraft({ ...draft, stageId: e.target.value })}>
+              <Select value={draft.stageId} onChange={(v) => setDraft({ ...draft, stageId: v })}>
                 <option value="">Not tied to a stage</option>
                 {stages.map((s) => <option key={s.id} value={s.id}>{stageName(s)}</option>)}
-              </select>
+              </Select>
             </label>
           )}
           <label>Terms<span className="hint">Edit the text; the other side sees each changed line.</span>

@@ -27,6 +27,11 @@ export function seesRates(order: Order): boolean {
   return order.boughtBy === 'OWNER' || order.money != null
 }
 
+/** The stages still in this site's plan: skipped ones count nowhere (progress, pickers, the drawing). */
+export function inPlan(stages: Stage[]): Stage[] {
+  return stages.filter((s) => s.status !== 'SKIPPED')
+}
+
 /** Adds people and edits the site: the owner, or the contractor who set the site up (site lead). */
 export function managesSite(role: Role, siteLead: boolean): boolean {
   return role === 'OWNER' || siteLead
@@ -74,7 +79,7 @@ export function canLogWork(role: Role): boolean {
 
 /** Stage photos: the owner, the stage's own role or its checker, until the stage is done. */
 export function stageFilesOpen(role: Role, s: Stage): boolean {
-  return s.status !== 'DONE' && (role === 'OWNER' || role === s.role || role === s.signoffRole)
+  return s.status !== 'DONE' && s.status !== 'SKIPPED' && (role === 'OWNER' || role === s.role || role === s.signoffRole)
 }
 
 /** Proof of work: only the payee, from agreement until the owner approves the payment. */

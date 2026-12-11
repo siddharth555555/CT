@@ -76,10 +76,11 @@ export function floorName(floor: number | null): string {
   return `${floor}${suffix} floor`
 }
 
-/** "Slab, ground floor". */
-export function stageName(s: Pick<Stage, 'stageCode' | 'floor'>): string {
+/** "Slab, ground floor"; a stage's own name ("Borewell") wins over the standard one. */
+export function stageName(s: Pick<Stage, 'stageCode' | 'floor'> & { name?: string | null }): string {
   const f = floorName(s.floor)
-  return f ? `${stageCodeName(s.stageCode)}, ${f}` : stageCodeName(s.stageCode)
+  const base = s.name || stageCodeName(s.stageCode)
+  return f ? `${base}, ${f}` : base
 }
 
 export const orderStatusName: Record<OrderStatus, string> = {

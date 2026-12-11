@@ -1,24 +1,38 @@
 /**
  * The full stage plan, grouped by phase, in build order. The plan is short (about 25 rows), so it is
  * filtered in the browser: search, status, phase, floor, "mine" and "late" (past its planned end).
+ *
+ * The owner or site lead (`edit`) fits the plan to the job: add a stage, Arrange (move up or down,
+ * remove), and bring back removed stages. Removed stages are SKIPPED in the backend and count nowhere.
  */
+import { useState } from 'react'
 import { api, type Role, type Stage, type StagePhase } from '../api'
-import { useLoad } from '../hooks'
+import { useAction, useLoad } from '../hooks'
 import { day, floorName, phaseName, roleName, stageName, todayIso } from '../format'
 import { FilterBar } from '../filters'
 import { matches, type FilterSpec } from '../listing'
-import { Loading, Page, ProjectTabs } from '../ui'
-import { readyOn } from '../rules'
+import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
+import { inPlan, readyOn } from '../rules'
+import { Icon } from '../shell'
+import { StageSheet } from '../stageForm'
 
 const phases: StagePhase[] = ['PLANNING', 'STRUCTURE', 'FINISHING', 'HANDOVER']
 
 /** Past its planned end and not done yet. */
 const isLate = (s: Stage) => s.status !== 'DONE' && !!s.plannedEnd && s.plannedEnd < todayIso()
 
-export default function Stages({ projectId, role, query }: { projectId: number; role: Role; me: number; query: URLSearchParams }) {
-  const { data, error } = useLoad(() => api.stages(projectId), `stages-${projectId}`)
-  if (!data) return <Loading error={error} />
+export default function Stages({ projectId, role, query, edit }: {
+  projectId: number; role: Role; me: number; query: URLSearchParams; edit: boolean
+}) {
+  const { data: all, error, reload } = useLoad(() => api.stages(projectId), `stages-${projectId}`)
+  const [adding, setAdding] = useState(false)
+  const [arranging, setArranging] = useState(false)
+  const action = useAction()
+  if (!all) return <Loading error={error} />
+  const data = inPlan(all)
+  const skipped = all.filter((s) => s.status === 'SKIPPED')
   const done = data.filter((s) => s.status === 'DONE').length
+  const act = (fn: () => Promise<unknown>) => void action.run(fn, reload)
 
   const floors = [...new Set(data.filter((s) => s.floor != null).map((s) => s.floor as number))].sort((a, b) => a - b)
   const spec: FilterSpec = {
@@ -49,6 +63,18 @@ export default function Stages({ projectId, role, query }: { projectId: number; 
         <span className="num">{done} of {data.length} stages done</span>
         <span className="bar" aria-hidden="true"><span className="good" style={{ width: `${pct}%` }} /></span>
       </div>
+      {edit && (
+        <div className="btns">
+          <button className="btn secondary" type="button" onClick={() => setAdding(true)}><Icon name="plus" />Add a stage</button>
+          <button className="btn secondary" type="button" aria-pressed={arranging} onClick={() => setArranging(!arranging)}>
+            {arranging ? 'Done arranging' : 'Arrange or remove'}</button>
+        </div>
+      )}
+      <StageSheet projectId={projectId} open={adding} plan={data} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); reload() }} />
+      <ErrorText error={action.error} />
+      {arranging ? <Arrange stages={data} busy={action.busy}
+        move={(s, way) => act(() => api.moveStage(projectId, s.id, way))}
+        remove={(s) => act(() => api.removeStage(projectId, s.id))} /> : <>
       {going && (
         <a className="now" href={`#/p/${projectId}/stages/${going.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
           <span><span className="small" style={{ fontWeight: 700, letterSpacing: '.4px' }}>IN PROGRESS</span>
@@ -92,6 +118,53 @@ export default function Stages({ projectId, role, query }: { projectId: number; 
           )
         })}
       </div>
+      </>}
+      {skipped.length > 0 && (
+        <section className="card" aria-labelledby="skipped">
+          <div className="head"><h2 id="skipped">Not needed on this site</h2><span className="aside num">{skipped.length}</span></div>
+          <ul className="list">
+            {skipped.map((s) => (
+              <li key={s.id} className="item">
+                <span><strong>{stageName(s)}</strong><span className="small muted">{phaseName[s.phase]} · removed from the plan</span></span>
+                {edit && <button className="btn quiet small-btn" type="button" disabled={action.busy}
+                  onClick={() => act(() => api.restoreStage(projectId, s.id))}>Bring back</button>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </Page>
+  )
+}
+
+/**
+ * The plan as one list in build order, each row with move up / down and, for a stage not started,
+ * remove. Handover stays last, so it has no buttons.
+ */
+function Arrange({ stages, busy, move, remove }: {
+  stages: Stage[]; busy: boolean; move: (s: Stage, way: 'up' | 'down') => void; remove: (s: Stage) => void
+}) {
+  return (
+    <section className="card" aria-labelledby="arrange">
+      <div className="head"><h2 id="arrange">Arrange the plan</h2><span className="aside small muted">Removed stages can be brought back</span></div>
+      <ol className="list arrange">
+        {stages.map((s, i) => {
+          const last = s.stageCode === 'HANDOVER'
+          const name = stageName(s)
+          return (
+            <li key={s.id} className="item">
+              <span><strong>{name}</strong><span className="small muted">{phaseName[s.phase]} · {roleName[s.role]}</span></span>
+              {!last && (
+                <div className="row-btns">
+                  <button type="button" className="icon-btn" aria-label={`Move ${name} up`} disabled={busy || i === 0} onClick={() => move(s, 'up')}><Icon name="up" /></button>
+                  <button type="button" className="icon-btn" aria-label={`Move ${name} down`} disabled={busy || stages[i + 1]?.stageCode === 'HANDOVER'} onClick={() => move(s, 'down')}><Icon name="chevron" /></button>
+                  {s.status === 'NOT_STARTED' && <button type="button" className="btn quiet small-btn" disabled={busy} onClick={() => remove(s)}>Remove</button>}
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+    </section>
   )
 }

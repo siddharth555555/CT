@@ -13,6 +13,7 @@ import { categoryName, day, documentCategories, fileSize } from '../format'
 import { canUploadDocuments } from '../rules'
 import { ACCEPT, isImage, shrink, useFileUrl } from '../files'
 import { ErrorText, Page, ProjectTabs } from '../ui'
+import { Select } from '../shell'
 
 const spec: FilterSpec = {
   search: 'Search title, file name or notes',
@@ -125,18 +126,18 @@ function DetailFields({ fields, set, notesHint }: {
     <>
       <label>Title<input required maxLength={200} value={fields.title} onChange={(e) => set({ title: e.target.value })} /></label>
       <label>Category
-        <select value={fields.category} onChange={(e) => set({ category: e.target.value })}>
+        <Select value={fields.category} onChange={(v) => set({ category: v })}>
           {documentCategories.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
-        </select>
+        </Select>
       </label>
       <label>Notes<span className="hint">{notesHint}</span>
         <textarea maxLength={500} rows={2} value={fields.notes ?? ''} onChange={(e) => set({ notes: e.target.value })} />
       </label>
       <label>Who sees it
-        <select value={fields.visibility} onChange={(e) => set({ visibility: e.target.value as DocumentVisibility })}>
+        <Select value={fields.visibility} onChange={(v) => set({ visibility: v as DocumentVisibility })}>
           <option value="EVERYONE">Everyone on this site</option>
           <option value="ONLY_ME">Only me</option>
-        </select>
+        </Select>
       </label>
     </>
   )
@@ -165,7 +166,7 @@ function DocumentDialog({ projectId, me, doc, canUpload, onClose, onChanged }: {
   }
 
   return (
-    <dialog ref={ref} className="viewer" onClose={onClose} aria-label={doc.title}>
+    <dialog ref={ref} className="viewer" onClose={(e) => { if (e.target === ref.current) onClose() }} aria-label={doc.title}>
       <div className="row">
         <p><strong>{doc.title}</strong><span className="small muted" style={{ display: 'block' }}>
           {categoryName(doc.category)}, version {doc.revision}, {doc.fileName} ({fileSize(doc.sizeBytes)})

@@ -31,6 +31,7 @@ public enum ErrorCode {
     DAILY_LOG_EMPTY(HttpStatus.BAD_REQUEST, "Add at least one item used or a note"),
     INVALID_DOCUMENT_CATEGORY(HttpStatus.BAD_REQUEST, "Category is not in the allowed list"),
     INVALID_LOCATION(HttpStatus.BAD_REQUEST, "Give both latitude and longitude, or neither"),
+    INVALID_STAGE_ROLE(HttpStatus.BAD_REQUEST, "A stage's work and sign-off need a working role, not a viewer or supplier"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
     // 401 Unauthorized
@@ -80,6 +81,9 @@ public enum ErrorCode {
     STAGE_NOT_DONE(HttpStatus.CONFLICT, "The linked stage must be done first"),
     PLAN_CHANGE_BLOCKED(HttpStatus.CONFLICT,
             "This change would remove stages that have started or have milestones"),
+    STAGE_HAS_PROGRESS(HttpStatus.CONFLICT, "This stage has started; set it back to not started before removing it"),
+    STAGE_HAS_PAYMENT(HttpStatus.CONFLICT, "A payment term is tied to this stage; change or close it first"),
+    STAGE_AFTER_HANDOVER(HttpStatus.CONFLICT, "Handover must stay the last stage"),
     INVALID_ORDER_STATE(HttpStatus.CONFLICT, "This order can't do that in its current state"),
     INVALID_DELIVERY_STATE(HttpStatus.CONFLICT, "This delivery can't do that in its current state"),
     TRUCK_PHOTO_REQUIRED(HttpStatus.CONFLICT, "Add a photo of the truck before confirming it"),

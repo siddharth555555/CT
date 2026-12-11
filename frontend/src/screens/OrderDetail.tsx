@@ -11,6 +11,7 @@ import { day, deliveryName, itemName, unitName, modeName, orderStatusName, payme
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 import { Attachments } from '../attachments'
 import { canCheckDelivery, canRecordDelivery, canRejectTruck, orderFilesOpen, seesRates } from '../rules'
+import { Select } from '../shell'
 
 export default function OrderDetail({ projectId, role, me, orderId, completed }: {
   projectId: number; role: Role; me: number; orderId: number; completed: boolean
@@ -282,7 +283,7 @@ function RecordPayment({ projectId, order, onSaved }: { projectId: number; order
         <div className="pair">
           <label>Amount (₹)<input type="number" min={1} step="any" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
           <label>Paid by
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>{paymentModes.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select>
+            <Select value={mode} onChange={(v) => setMode(v)}>{paymentModes.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</Select>
           </label>
         </div>
         <div className="pair">

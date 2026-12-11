@@ -9,13 +9,14 @@ import { useAction, useLoad } from '../hooks'
 import { day, milestoneStatusName, modeName, paymentModes, paymentStatusName, rupees, stageName, todayIso } from '../format'
 import { ErrorText, Loading, Page, ProjectTabs } from '../ui'
 import { AnswerPanel, CurrentTerms, RoundHistory, TurnLine } from '../terms'
-import { personName, proofOpen, turnOf } from '../rules'
+import { personName, proofOpen, turnOf, inPlan } from '../rules'
 import { Attachments } from '../attachments'
+import { Select } from '../shell'
 
 export default function TermsDetail({ projectId, role, me, milestoneId }: { projectId: number; role: Role; me: number; milestoneId: number }) {
   const { data, error, reload } = useLoad(() => Promise.all([
     api.milestone(projectId, milestoneId),
-    api.milestoneRounds(projectId, milestoneId), api.members(projectId), api.stages(projectId),
+    api.milestoneRounds(projectId, milestoneId), api.members(projectId), api.stages(projectId).then(inPlan),
     api.payments(projectId, { milestoneId, sort: 'oldest', size: 200 }).catch(() => undefined),
   ]), `terms-${projectId}-${milestoneId}`)
   const action = useAction()
@@ -35,7 +36,7 @@ export default function TermsDetail({ projectId, role, me, milestoneId }: { proj
 
   return (
     <Page back={{ href: `#/p/${projectId}/money?view=terms`, label: 'Payment terms' }} title={m.title}
-      sub={`To ${payee}${m.stageCode ? `, when ${stageName({ stageCode: m.stageCode, floor: m.stageFloor }).toLowerCase()} is done` : ''}.`}
+      sub={`To ${payee}${m.stageCode ? `, when ${stageName({ stageCode: m.stageCode, floor: m.stageFloor, name: m.stageName }).toLowerCase()} is done` : ''}.`}
       tabs={<ProjectTabs projectId={projectId} role={role} current="money" />}>
       <TurnLine turn={turn} closed={closed} otherSide={otherSide} round={m.roundNo} />
       <CurrentTerms amount={m.amount} terms={m.terms}
@@ -116,7 +117,7 @@ function PayTerms({ projectId, m, received, onSaved }: { projectId: number; m: M
       <form className="form" onSubmit={submit}>
         <div className="pair">
           <label>Amount (₹)<input type="number" min={1} step="any" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-          <label>Paid by<select value={mode} onChange={(e) => setMode(e.target.value)}>{paymentModes.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</select></label>
+          <label>Paid by<Select value={mode} onChange={(v) => setMode(v)}>{paymentModes.map(([c, l]) => <option key={c} value={c}>{l}</option>)}</Select></label>
         </div>
         <label>Date<input type="date" required max={todayIso()} value={on} onChange={(e) => setOn(e.target.value)} /></label>
         <p className="small muted">Saved as {kind === 'ADVANCE' ? 'an advance' : kind === 'FINAL' ? 'the final payment' : 'a part payment'}.</p>

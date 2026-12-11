@@ -7,7 +7,7 @@ import java.time.Instant;
 
 /** One round of a negotiation, as sent. {@code proposedBy} is the user who sent it. */
 public record TermsRoundResponse(Long id, int roundNo, Long proposedBy, String title, BigDecimal amount,
-                                 Long stageId, String stageCode, Integer stageFloor, String terms, String note,
+                                 Long stageId, String stageCode, Integer stageFloor, String stageName, String terms, String note,
                                  Instant sentAt) {
 
     public static TermsRoundResponse from(TermsRound r) {
@@ -15,6 +15,7 @@ public record TermsRoundResponse(Long id, int roundNo, Long proposedBy, String t
                 r.getStage() == null ? null : r.getStage().getId(),
                 r.getStage() == null ? null : r.getStage().getStageCode(),
                 r.getStage() == null ? null : r.getStage().getFloor(),
+                r.getStage() == null ? null : r.getStage().getName(),
                 r.getTerms(), r.getNote(), r.getCreatedAt());
     }
 }

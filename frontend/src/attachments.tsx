@@ -95,7 +95,7 @@ function Viewer({ projectId, a, canRemove, onClose, onRemoved }: {
   }, [])
 
   return (
-    <dialog ref={ref} className="viewer" onClose={onClose} aria-label={a.fileName}>
+    <dialog ref={ref} className="viewer" onClose={(e) => { if (e.target === ref.current) onClose() }} aria-label={a.fileName}>
       <div className="row">
         <p className="small"><strong>{a.fileName}</strong> <span className="muted">{day(a.uploadedAt)}</span></p>
         <button type="button" className="link-button" onClick={() => ref.current?.close()}>Close</button>

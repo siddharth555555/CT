@@ -8,8 +8,8 @@ import { api, type Page as ApiPage, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
 import { addDays, day, deliveryName, itemName, memberRoles, qty, roleName, rupees, stageName, todayIso, unitName } from '../format'
 import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs } from '../ui'
-import { canLogWork, canRecordDelivery, inviteLink, managesSite, needsFor, readyOn } from '../rules'
-import { Icon } from '../shell'
+import { canLogWork, canRecordDelivery, inviteLink, managesSite, needsFor, readyOn, inPlan } from '../rules'
+import { Icon, Select } from '../shell'
 import { TruckButton } from '../truck'
 
 interface Ctx { projectId: number; role: Role; me: number }
@@ -21,7 +21,7 @@ const emptyPage = <T,>(p: Promise<ApiPage<T>>) =>
 
 export default function Overview({ projectId, role, me, onChanged }: Ctx & { onChanged: () => void }) {
   const { data, error, reload } = useLoad(() => Promise.all([
-    api.project(projectId), api.stages(projectId),
+    api.project(projectId), api.stages(projectId).then(inPlan),
     api.milestones(projectId, { size: 200, sort: 'oldest' }).then((p) => p.items),
     emptyPage(api.orders(projectId, { size: 200 })).then((p) => p.items),
     api.members(projectId), orEmpty(api.suppliers(projectId)),
@@ -201,10 +201,10 @@ function AddPeople({ projectId, onAdded }: { projectId: number; onAdded: () => v
       <summary>Add a person or supplier</summary>
       <form className="form" onSubmit={submit}>
         <label>Adding
-          <select value={kind} onChange={(e) => setKind(e.target.value as 'member' | 'supplier')}>
+          <Select value={kind} onChange={(v) => setKind(v as 'member' | 'supplier')}>
             <option value="member">A person who works on the site</option>
             <option value="supplier">A supplier</option>
-          </select>
+          </Select>
         </label>
         <div className="pair">
           <label>Mobile number<input type="tel" required value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
@@ -212,9 +212,9 @@ function AddPeople({ projectId, onAdded }: { projectId: number; onAdded: () => v
         </div>
         {kind === 'member' ? (
           <label>Role
-            <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
+            <Select value={role} onChange={(v) => setRole(v as Role)}>
               {memberRoles.map((r) => <option key={r} value={r}>{roleName[r]}</option>)}
-            </select>
+            </Select>
           </label>
         ) : (
           <label>Supplies<span className="hint">Separate with commas, e.g. cement, steel</span>

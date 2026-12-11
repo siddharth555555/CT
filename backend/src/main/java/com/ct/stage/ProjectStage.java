@@ -22,6 +22,9 @@ import java.time.LocalDate;
  * Per-floor stages carry their floor (0 = ground).
  *
  * <p>Gates before DONE: a sign-off by {@link #signoffRole} if set, and {@link #waitDays} since it started.
+ *
+ * <p>The owner or site lead can change the plan per site: stages they add have a {@link #name} and a
+ * {@code CUSTOM_<n>} code; a removed stage is {@link StageStatus#SKIPPED}, never deleted.
  */
 @Entity
 @Table(name = "project_stage")
@@ -37,6 +40,10 @@ public class ProjectStage extends BaseEntity {
 
     @Column(name = "stage_code", nullable = false, length = 40)
     private String stageCode;
+
+    /** Own name; null = the standard name for {@link #stageCode}. */
+    @Column(name = "name", length = 80)
+    private String name;
 
     /** 0 = ground floor; null for stages done once per project. */
     @Column(name = "floor")
@@ -94,13 +101,79 @@ public class ProjectStage extends BaseEntity {
         this.waitDays = template.getWaitDays();
     }
 
+    /** A stage someone added to this site's plan (not from the template). */
+    public ProjectStage(Project project, String stageCode, String name, StagePhase phase, Integer floor, int seq,
+                        Role role, Role signoffRole, int waitDays) {
+        this.project = project;
+        this.stageCode = stageCode;
+        this.name = name;
+        this.phase = phase;
+        this.floor = floor;
+        this.seq = seq;
+        this.role = role;
+        this.signoffRole = signoffRole;
+        this.waitDays = waitDays;
+    }
+
+    /** Code prefix of stages people add; template codes never start with it. */
+    public static final String CUSTOM_PREFIX = "CUSTOM_";
+
+    public boolean isCustom() {
+        return stageCode.startsWith(CUSTOM_PREFIX);
+    }
+
+    /**
+     * Renames the stage and changes who does it, who signs it off and its wait. A DONE stage only takes a
+     * new name. Changing the sign-off role clears a sign-off already given, since the new role hasn't checked.
+     *
+     * @throws ApiException INVALID_STAGE_STATE if a DONE stage's gates or role would change
+     */
+    public void edit(String newName, Role newRole, Role newSignoffRole, int newWaitDays) {
+        boolean gatesChange = newRole != role || newSignoffRole != signoffRole || newWaitDays != waitDays;
+        if (status == StageStatus.DONE && gatesChange) {
+            throw new ApiException(ErrorCode.INVALID_STAGE_STATE);
+        }
+        if (newSignoffRole != signoffRole) {
+            signedOffBy = null;
+            signedOffAt = null;
+        }
+        this.name = newName;
+        this.role = newRole;
+        this.signoffRole = newSignoffRole;
+        this.waitDays = newWaitDays;
+    }
+
+    /**
+     * Takes the stage out of this site's plan. Only a stage that hasn't started.
+     *
+     * @throws ApiException STAGE_HAS_PROGRESS if it has started or is done
+     */
+    public void skip() {
+        if (status != StageStatus.NOT_STARTED) {
+            throw new ApiException(ErrorCode.STAGE_HAS_PROGRESS);
+        }
+        status = StageStatus.SKIPPED;
+    }
+
+    /** Brings a skipped stage back as NOT_STARTED. @throws ApiException INVALID_STAGE_STATE if not skipped */
+    public void restore() {
+        if (status != StageStatus.SKIPPED) {
+            throw new ApiException(ErrorCode.INVALID_STAGE_STATE);
+        }
+        status = StageStatus.NOT_STARTED;
+    }
+
     /**
      * Sets the status and keeps dates consistent: IN_PROGRESS stamps startedOn, DONE stamps completedOn
      * (and startedOn if missing), NOT_STARTED clears dates and any sign-off.
      *
-     * @throws ApiException STAGE_SIGNOFF_REQUIRED or STAGE_WAIT_PENDING when a DONE gate isn't met
+     * @throws ApiException STAGE_SIGNOFF_REQUIRED or STAGE_WAIT_PENDING when a DONE gate isn't met;
+     *                      INVALID_STAGE_STATE for a skipped stage or a move to SKIPPED (use skip/restore)
      */
     public void changeStatus(StageStatus newStatus, LocalDate today) {
+        if (status == StageStatus.SKIPPED || newStatus == StageStatus.SKIPPED) {
+            throw new ApiException(ErrorCode.INVALID_STAGE_STATE);
+        }
         switch (newStatus) {
             case NOT_STARTED -> {
                 startedOn = null;
@@ -125,6 +198,7 @@ public class ProjectStage extends BaseEntity {
                 startedOn = started;
                 completedOn = today;
             }
+            default -> throw new IllegalStateException(newStatus.name());
         }
         this.status = newStatus;
     }
@@ -157,6 +231,10 @@ public class ProjectStage extends BaseEntity {
 
     public String getStageCode() {
         return stageCode;
+    }
+
+    public String getName() {
+        return name;
     }
 
     public Integer getFloor() {

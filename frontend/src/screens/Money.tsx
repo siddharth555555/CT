@@ -10,7 +10,8 @@ import { agreementStatusName, day, milestoneStatusName, modeName, paymentModes, 
 import { FilterBar, MoreButton } from '../filters'
 import { filterKey, listQuery, type FilterSpec } from '../listing'
 import { ErrorText, Page, ProjectTabs } from '../ui'
-import { turnOf } from '../rules'
+import { turnOf, inPlan } from '../rules'
+import { Select } from '../shell'
 
 interface Ctx { projectId: number; role: Role; me: number; query: URLSearchParams }
 type View = 'agreements' | 'terms' | 'ledger'
@@ -18,7 +19,7 @@ type View = 'agreements' | 'terms' | 'ledger'
 export default function Money(ctx: Ctx) {
   const { projectId, query } = ctx
   const view = (query.get('view') as View) || 'terms'
-  const people = useLoad(() => Promise.all([api.members(projectId), api.stages(projectId)]), `money-people-${projectId}`)
+  const people = useLoad(() => Promise.all([api.members(projectId), api.stages(projectId).then(inPlan)]), `money-people-${projectId}`)
 
   const segments: [View, string][] = [['terms', 'Payment terms'], ['agreements', 'Agreements'], ['ledger', 'Ledger']]
   return (
@@ -155,10 +156,10 @@ function ProposeAgreement({ projectId, me, role, members }: { projectId: number;
       <form className="form" onSubmit={submit}>
         {role === 'OWNER' && (
           <label>With
-            <select required value={party} onChange={(e) => setParty(e.target.value)}>
+            <Select required value={party} onChange={(v) => setParty(v)}>
               <option value="">Choose</option>
               {partyOptions(members).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
+            </Select>
           </label>
         )}
         <label>Title<input required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Civil work, labour and material" /></label>
@@ -219,7 +220,7 @@ function TermsRow({ m, projectId, me, role }: { m: Milestone; projectId: number;
         <span className="row"><strong>{m.title}</strong><strong className="num">{rupees(m.amount)}</strong></span>
         <span className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center' }}>
           <span className={`pill ${tone}`}>{fullyPaid ? 'Paid' : milestoneStatusName[m.status]}</span>
-          <span className="small muted">To {m.payeeName ?? 'a member'}{m.stageCode ? `, when ${stageName({ stageCode: m.stageCode, floor: m.stageFloor }).toLowerCase()} is done` : ''}. Round {m.roundNo}.
+          <span className="small muted">To {m.payeeName ?? 'a member'}{m.stageCode ? `, when ${stageName({ stageCode: m.stageCode, floor: m.stageFloor, name: m.stageName }).toLowerCase()} is done` : ''}. Round {m.roundNo}.
             {m.money && m.money.paid > 0 && !fullyPaid ? ` Paid ${rupees(m.money.paid)}.` : ''}
             {m.attachments.length > 0 ? ` ${m.attachments.length} proof photo${m.attachments.length === 1 ? '' : 's'}.` : ''}</span>
         </span>
@@ -258,18 +259,18 @@ function ProposeTerms({ projectId, me, role, members, stages }: { projectId: num
           <label>Amount (₹)<input type="number" min={1} step="any" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
           {role === 'OWNER' && (
             <label>Paid to
-              <select required value={payee} onChange={(e) => setPayee(e.target.value)}>
+              <Select required value={payee} onChange={(v) => setPayee(v)}>
                 <option value="">Choose</option>
                 {partyOptions(members).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
+              </Select>
             </label>
           )}
         </div>
         <label>When this stage is done<span className="hint">Optional</span>
-          <select value={stageId} onChange={(e) => setStageId(e.target.value)}>
+          <Select value={stageId} onChange={(v) => setStageId(v)}>
             <option value="">Not tied to a stage</option>
             {stages.map((s) => <option key={s.id} value={s.id}>{stageName(s)}</option>)}
-          </select>
+          </Select>
         </label>
         <label>Terms<span className="hint">Optional: what the payment covers, conditions</span>
           <textarea maxLength={10000} value={terms} onChange={(e) => setTerms(e.target.value)} style={{ minHeight: 100 }} />
