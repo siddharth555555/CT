@@ -4,6 +4,9 @@ import com.ct.attachment.dto.AttachmentResponse;
 import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
 import com.ct.config.ConfigService;
+import com.ct.dailylog.DailyLog;
+import com.ct.dailylog.DailyLogRepository;
+import com.ct.dailylog.DailyLogService;
 import com.ct.milestone.Milestone;
 import com.ct.milestone.MilestoneRepository;
 import com.ct.milestone.MilestoneStatus;
@@ -26,6 +29,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.time.LocalDate;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
@@ -33,18 +37,19 @@ import java.util.UUID;
 
 /**
  * Photos and PDFs as proof (roadmap F19): on a delivery or bill (order line), a stage's work, or a
- * milestone payment request.
+ * milestone payment request; and site photos on a day's log (F18).
  *
  * <p>Rules:
  * <ul>
  *   <li>Who adds: order lines follow order visibility (a supplier only on their own orders); a stage
  *       takes files from the OWNER, the stage's own role or its sign-off role; a milestone only from
- *       its payee. Everyone else gets ACCESS_DENIED.</li>
+ *       its payee; a daily log from anyone with LOG_WORK. Everyone else gets ACCESS_DENIED.</li>
  *   <li>The type is read from the file's bytes (JPEG, PNG, WebP, PDF, as allowed by
  *       {@code attachment.types}); the name and the browser's content type are not trusted.</li>
  *   <li>Size and count limits come from {@code attachment.max-mb} and {@code attachment.max-per-item}.</li>
  *   <li>Files lock (ATTACHMENT_LOCKED) once the item is settled: a confirmed delivery, a cancelled or
- *       rejected order, a DONE stage, an approved (or never agreed) milestone.</li>
+ *       rejected order, a DONE stage, an approved (or never agreed) milestone, a day past the daily log's
+ *       edit window.</li>
  *   <li>Only the uploader removes a file, under the same lock. Removal hides the row; the file stays.</li>
  * </ul>
  */
@@ -66,10 +71,13 @@ public class AttachmentService {
     private final ProjectStageRepository stages;
     private final MilestoneRepository milestones;
     private final ProjectAccess access;
+    private final DailyLogRepository dailyLogs;
+    private final DailyLogService dailyLogService;
 
     public AttachmentService(AttachmentRepository attachments, FileStorage storage, ConfigService configService,
                              OrderService orderService, ProjectStageRepository stages,
-                             MilestoneRepository milestones, ProjectAccess access) {
+                             MilestoneRepository milestones, ProjectAccess access,
+                             DailyLogRepository dailyLogs, DailyLogService dailyLogService) {
         this.attachments = attachments;
         this.storage = storage;
         this.configService = configService;
@@ -77,6 +85,8 @@ public class AttachmentService {
         this.stages = stages;
         this.milestones = milestones;
         this.access = access;
+        this.dailyLogs = dailyLogs;
+        this.dailyLogService = dailyLogService;
     }
 
     /**
@@ -133,6 +143,20 @@ public class AttachmentService {
     }
 
     /**
+     * Attaches a site photo to a day's log. The log must exist (save the day first) and still be open.
+     *
+     * @throws ApiException DAILY_LOG_NOT_FOUND if nothing was logged that day; ATTACHMENT_LOCKED once
+     *                      the day is past the edit window (config daily-log.edit-days)
+     */
+    @Transactional
+    public AttachmentResponse addToDailyLog(Long projectId, LocalDate date, MultipartFile file) {
+        DailyLog log = dailyLogs.getOrThrow(projectId, date);
+        requireOpen(log);
+        requireRoom(attachments.countByDailyLogIdAndRemovedAtIsNull(log.getId()));
+        return store(projectId, AttachmentPurpose.DAILY_LOG, log.getId(), file);
+    }
+
+    /**
      * Opens a file for download, if the caller may see the item it's on: orders need VIEW_ORDERS (and a
      * supplier only their own), stages and milestones VIEW_PROJECT.
      *
@@ -162,6 +186,7 @@ public class AttachmentService {
             }
             case SIGN_OFF -> requireOpen(stages.getOrThrow(attachment.getStageId(), projectId));
             case PAYMENT_REQUEST -> requireOpen(milestones.getOrThrow(attachment.getMilestoneId(), projectId));
+            case DAILY_LOG -> requireOpen(dailyLogs.getOrThrow(attachment.getDailyLogId()));
         }
         attachment.remove();
         attachments.flush();
@@ -196,6 +221,12 @@ public class AttachmentService {
 
     private static void requireOpen(Milestone milestone) {
         if (!REQUESTABLE.contains(milestone.getStatus())) {
+            throw new ApiException(ErrorCode.ATTACHMENT_LOCKED);
+        }
+    }
+
+    private void requireOpen(DailyLog log) {
+        if (!dailyLogService.isEditable(log.getLogDate())) {
             throw new ApiException(ErrorCode.ATTACHMENT_LOCKED);
         }
     }

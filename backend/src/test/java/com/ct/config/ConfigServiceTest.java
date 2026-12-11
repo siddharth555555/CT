@@ -25,6 +25,8 @@ class ConfigServiceTest {
         rows.put("attachment.types", "image/jpeg, application/pdf");
         rows.put("attachment.max-mb", "10");
         rows.put("attachment.max-per-item", "10");
+        rows.put("daily-log.edit-days", "1");
+        rows.put("alerts.unconfirmed-days", "2");
         for (Role role : Role.values()) {
             rows.put("rbac.role." + role, "VIEW_PROJECT");
         }
@@ -91,5 +93,22 @@ class ConfigServiceTest {
 
         rows.remove("attachment.types");
         assertThat(ConfigService.validate(rows)).anyMatch(error -> error.contains("attachment.types is missing"));
+    }
+
+    @Test
+    void reportsBadDailyLogAndAlertNumbers() {
+        Map<String, String> rows = validRows();
+        rows.put("daily-log.edit-days", "8");
+        rows.put("alerts.unconfirmed-days", "0");
+
+        assertThat(ConfigService.validate(rows))
+                .anyMatch(error -> error.contains("daily-log.edit-days must be a whole number from 0 to 7"))
+                .anyMatch(error -> error.contains("alerts.unconfirmed-days must be a whole number from 1 to 30"));
+
+        rows.put("daily-log.edit-days", "0");
+        rows.remove("alerts.unconfirmed-days");
+        assertThat(ConfigService.validate(rows))
+                .noneMatch(error -> error.contains("daily-log"))
+                .anyMatch(error -> error.contains("alerts.unconfirmed-days"));
     }
 }

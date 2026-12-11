@@ -143,6 +143,17 @@ async function main() {
   await call(supervisor, 'POST', `${P}/orders/${o.id}/lines/${o.lines[0].id}/confirm`)
   await call(owner, 'POST', `${P}/payments`, { orderId: o.id, amount: 15000, mode: 'CASH', kind: 'PART', paidOn: daysAgo(11) })
 
+  // Daily log: what the contractor used yesterday and today (only these two days are open).
+  // Bricks from the old stock were never ordered here, so they show as a "used more than delivered" alert.
+  await call(contractor, 'PUT', `${P}/daily-logs/${daysAgo(1)}`, {
+    items: [{ item: 'CEMENT', unit: 'BAG', quantity: 40 }, { item: 'STEEL', unit: 'TON', quantity: 0.6 },
+      { item: 'SAND', unit: 'TRUCK', quantity: 1 }, { item: 'BRICKS', unit: 'NOS', quantity: 500 }],
+    note: 'Slab shuttering and steel binding',
+  })
+  await call(contractor, 'PUT', `${P}/daily-logs/${daysAgo(0)}`, {
+    items: [{ item: 'CEMENT', unit: 'BAG', quantity: 35 }], note: 'Slab casting, first half',
+  })
+
   // Order 3 (Ravi): bricks, just placed, waiting for Ravi to accept.
   await call(contractor, 'POST', `${P}/orders`, { supplierId: ravi.supplierId, lines: [{ item: 'BRICKS', unit: 'NOS', quantity: 12000, rate: 8 }] })
 
@@ -150,7 +161,7 @@ async function main() {
   const flat = await call(owner, 'POST', '/projects', { name: 'Flat 1204, DLF Park', projectType: 'RENOVATION', contractValue: 900000 })
   await call(owner, 'POST', `/projects/${flat.id}/members`, { phone: architect.phone, name: architect.name, role: 'ARCHITECT' })
 
-  console.log('Demo data loaded: 2 sites, 6 people, 2 suppliers, 3 orders, 1 agreement (round 4), 3 payment terms, 5 payments.')
+  console.log('Demo data loaded: 2 sites, 6 people, 2 suppliers, 3 orders, 1 agreement (round 4), 3 payment terms, 5 payments, 2 daily logs.')
 }
 
 main().catch((e) => {

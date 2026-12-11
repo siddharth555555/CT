@@ -1,7 +1,7 @@
-/** Shared screen pieces: page frame, project tabs, the building section drawing and the "Needs you" list. */
+/** Shared screen pieces: page frame, project tabs, the building section drawing, the stock table and the "Needs you" list. */
 import type { ReactNode } from 'react'
-import type { Stage } from './api'
-import { daysBetween, stageCodeName, stageName, todayIso } from './format'
+import type { Stage, Stock } from './api'
+import { daysBetween, itemName, qty, stageCodeName, stageName, todayIso, unitName } from './format'
 import type { Need } from './rules'
 
 export function Page({ back, title, sub, children, tabs }: {
@@ -35,11 +35,12 @@ export function ErrorText({ error }: { error?: string }) {
   return error ? <p className="error" role="alert">{error}</p> : null
 }
 
-export type Tab = 'overview' | 'stages' | 'orders' | 'money'
+export type Tab = 'overview' | 'log' | 'stages' | 'orders' | 'money'
 
 export function ProjectTabs({ projectId, current }: { projectId: number; current: Tab }) {
   const tabs: [Tab, string, string][] = [
     ['overview', 'Overview', `#/p/${projectId}`],
+    ['log', 'Daily log', `#/p/${projectId}/log`],
     ['stages', 'Stages', `#/p/${projectId}/stages`],
     ['orders', 'Orders', `#/p/${projectId}/orders`],
     ['money', 'Money', `#/p/${projectId}/money`],
@@ -117,5 +118,25 @@ export function NeedsList({ needs }: { needs: Need[] }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+/** Stock per item: ordered, delivered, checked on site, used (daily log) and left. Negative "left" is flagged. */
+export function StockTable({ stock }: { stock: Stock[] }) {
+  if (stock.length === 0) return <p className="muted">Nothing ordered or used yet.</p>
+  return (
+    <div className="table-box">
+      <table className="t num">
+        <thead><tr><th scope="col">Item</th><th scope="col" className="r">Ordered</th><th scope="col" className="r">Delivered</th>
+          <th scope="col" className="r">Checked</th><th scope="col" className="r">Used</th><th scope="col" className="r">Left</th></tr></thead>
+        <tbody>
+          {stock.map((s) => (
+            <tr key={`${s.item}-${s.unit}`}><td>{itemName(s.item)} <span className="muted">({unitName(s.unit)})</span></td>
+              <td className="r">{qty(s.ordered)}</td><td className="r">{qty(s.delivered)}</td><td className="r">{qty(s.confirmed)}</td>
+              <td className="r">{qty(s.used)}</td><td className={s.inStock < 0 ? 'r waiting' : 'r'}>{qty(s.inStock)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }

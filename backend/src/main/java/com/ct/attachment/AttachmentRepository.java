@@ -25,11 +25,15 @@ public interface AttachmentRepository extends JpaRepository<Attachment, Long> {
 
     List<Attachment> findByMilestoneIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> milestoneIds);
 
+    List<Attachment> findByDailyLogIdInAndRemovedAtIsNullOrderByIdAsc(Collection<Long> dailyLogIds);
+
     long countByOrderLineIdAndPurposeAndRemovedAtIsNull(Long orderLineId, AttachmentPurpose purpose);
 
     long countByStageIdAndRemovedAtIsNull(Long stageId);
 
     long countByMilestoneIdAndRemovedAtIsNull(Long milestoneId);
+
+    long countByDailyLogIdAndRemovedAtIsNull(Long dailyLogId);
 
     Optional<Attachment> findByIdAndProjectIdAndRemovedAtIsNull(Long id, Long projectId);
 
@@ -55,6 +59,12 @@ public interface AttachmentRepository extends JpaRepository<Attachment, Long> {
     default Map<Long, List<AttachmentResponse>> forMilestones(Collection<Long> milestoneIds) {
         return milestoneIds.isEmpty() ? Map.of()
                 : group(findByMilestoneIdInAndRemovedAtIsNullOrderByIdAsc(milestoneIds), Attachment::getMilestoneId);
+    }
+
+    /** Daily log id -> its site photos, oldest first. */
+    default Map<Long, List<AttachmentResponse>> forDailyLogs(Collection<Long> dailyLogIds) {
+        return dailyLogIds.isEmpty() ? Map.of()
+                : group(findByDailyLogIdInAndRemovedAtIsNullOrderByIdAsc(dailyLogIds), Attachment::getDailyLogId);
     }
 
     private static Map<Long, List<AttachmentResponse>> group(List<Attachment> rows, Function<Attachment, Long> key) {

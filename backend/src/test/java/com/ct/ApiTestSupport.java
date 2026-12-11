@@ -65,6 +65,37 @@ abstract class ApiTestSupport {
     }
 
     /** Reads a numeric id from a JSON body. */
+    protected ResultActions placeOrder(String token, long projectId, String json) throws Exception {
+        return mvc.perform(post("/projects/{id}/orders", projectId).header("Authorization", bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
+    protected ResultActions orderAction(String token, long projectId, long orderId, String action) throws Exception {
+        return mvc.perform(post("/projects/{id}/orders/{oid}/" + action, projectId, orderId)
+                .header("Authorization", bearer(token)));
+    }
+
+    protected ResultActions deliver(String token, long projectId, long orderId, long lineId, String json)
+            throws Exception {
+        return mvc.perform(post("/projects/{id}/orders/{oid}/lines/{lid}/delivery", projectId, orderId, lineId)
+                .header("Authorization", bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
+    protected ResultActions lineAction(String token, long projectId, long orderId, long lineId, String action)
+            throws Exception {
+        return mvc.perform(post("/projects/{id}/orders/{oid}/lines/{lid}/" + action, projectId, orderId, lineId)
+                .header("Authorization", bearer(token)));
+    }
+
+    protected ResultActions pay(String token, long projectId, String json) throws Exception {
+        return mvc.perform(post("/projects/{id}/payments", projectId).header("Authorization", bearer(token))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
     protected static long idAt(String body, String path) {
         return ((Number) JsonPath.read(body, path)).longValue();
     }

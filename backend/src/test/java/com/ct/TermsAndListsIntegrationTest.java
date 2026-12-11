@@ -188,9 +188,9 @@ class TermsAndListsIntegrationTest extends ApiTestSupport {
         list(owner, projectId, "/orders?sort=sideways").andExpect(code("VALIDATION_FAILED"));
 
         // Payments: filter by mode, date paid and search; sum covers every match, not just the page
-        pay(owner, projectId, "{\"orderId\":" + sandOrder + ",\"amount\":5000,\"mode\":\"CASH\",\"kind\":\"ADVANCE\",\"paidOn\":\"2026-11-02\"}");
-        pay(owner, projectId, "{\"orderId\":" + sandOrder + ",\"amount\":4000,\"mode\":\"UPI\",\"kind\":\"PART\",\"paidOn\":\"2026-11-20\",\"reference\":\"UPI 7781\"}");
-        pay(owner, projectId, "{\"orderId\":" + cementOrder + ",\"amount\":10000,\"mode\":\"UPI\",\"kind\":\"ADVANCE\",\"paidOn\":\"2026-12-01\"}");
+        pay(owner, projectId, "{\"orderId\":" + sandOrder + ",\"amount\":5000,\"mode\":\"CASH\",\"kind\":\"ADVANCE\",\"paidOn\":\"2026-11-02\"}").andExpect(status().isCreated());
+        pay(owner, projectId, "{\"orderId\":" + sandOrder + ",\"amount\":4000,\"mode\":\"UPI\",\"kind\":\"PART\",\"paidOn\":\"2026-11-20\",\"reference\":\"UPI 7781\"}").andExpect(status().isCreated());
+        pay(owner, projectId, "{\"orderId\":" + cementOrder + ",\"amount\":10000,\"mode\":\"UPI\",\"kind\":\"ADVANCE\",\"paidOn\":\"2026-12-01\"}").andExpect(status().isCreated());
 
         list(owner, projectId, "/payments").andExpect(jsonPath("$.total").value(3))
                 .andExpect(jsonPath("$.sum").value(19000))
@@ -214,13 +214,6 @@ class TermsAndListsIntegrationTest extends ApiTestSupport {
                                 + unit + "\",\"quantity\":" + qty + ",\"rate\":" + rate + "}]}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString(), "$.id");
-    }
-
-    private void pay(String token, long projectId, String json) throws Exception {
-        mvc.perform(post("/projects/{id}/payments", projectId).header("Authorization", bearer(token))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json))
-                .andExpect(status().isCreated());
     }
 
     private ResultActions list(String token, long projectId, String pathAndQuery) throws Exception {

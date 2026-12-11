@@ -3,6 +3,7 @@
  *   #/                         your sites
  *   #/supplier                 supplier's own orders across sites
  *   #/p/:id                    project overview          #/p/:id/stages[/:stageId]
+ *   #/p/:id/log?date=          daily "used today" log
  *   #/p/:id/orders[/:orderId]  orders and stock          #/p/:id/money?view=agreements|terms|ledger
  *   #/p/:id/agreements/:id     one agreement             #/p/:id/terms/:id   one set of payment terms
  * List filters live in the query after "?" (see filters.tsx).
@@ -13,6 +14,7 @@ import { useLoad, useRoute, type Route } from './hooks'
 import { Loading } from './ui'
 import Login from './screens/Login'
 import Sites from './screens/Sites'
+import DailyLog from './screens/DailyLog'
 import Overview from './screens/Overview'
 import Stages from './screens/Stages'
 import StageDetail from './screens/StageDetail'
@@ -65,6 +67,7 @@ function Screen({ route, user, projects, error, reloadProjects }: {
   const ctx = { projectId, role: summary.myRole, me: user.id }
 
   const [section, child] = [parts[2], parts[3] ? Number(parts[3]) : undefined]
+  if (section === 'log') return <DailyLog {...ctx} query={query} />
   if (section === 'stages') return child ? <StageDetail {...ctx} stageId={child} /> : <Stages {...ctx} query={query} />
   if (section === 'orders') return child ? <OrderDetail {...ctx} orderId={child} /> : <Orders {...ctx} query={query} />
   if (section === 'money') return <Money {...ctx} query={query} />

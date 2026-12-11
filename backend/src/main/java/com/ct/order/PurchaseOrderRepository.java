@@ -25,8 +25,8 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     @EntityGraph(attributePaths = {"supplier", "lines"})
     Optional<PurchaseOrder> findByLines_IdAndProjectId(Long lineId, Long projectId);
 
-    /** Orders whose lines count towards stock. */
-    @EntityGraph(attributePaths = "lines")
+    /** Orders whose lines count towards stock (with supplier, for alerts and the daily summary). */
+    @EntityGraph(attributePaths = {"supplier", "lines"})
     List<PurchaseOrder> findByProjectIdAndStatusNotIn(Long projectId, Collection<OrderStatus> excluded);
 
     /** An order of this project, or ORDER_NOT_FOUND (also when it belongs to another project). */

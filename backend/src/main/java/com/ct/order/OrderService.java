@@ -10,6 +10,8 @@ import com.ct.common.PageResponse;
 import com.ct.common.Specs;
 import com.ct.common.Text;
 import com.ct.config.ConfigService;
+import com.ct.dailylog.DailyLogService;
+import com.ct.dailylog.UsedItem;
 import com.ct.order.dto.BillRequest;
 import com.ct.order.dto.CreateOrderRequest;
 import com.ct.order.dto.DeliveryRequest;
@@ -61,10 +63,12 @@ public class OrderService {
     private final ProjectAccess access;
     private final PaymentService paymentService;
     private final AttachmentRepository attachments;
+    private final DailyLogService dailyLogService;
 
     public OrderService(PurchaseOrderRepository orders, ProjectRepository projects,
                         ProjectSupplierRepository projectSuppliers, ConfigService configService,
-                        ProjectAccess access, PaymentService paymentService, AttachmentRepository attachments) {
+                        ProjectAccess access, PaymentService paymentService, AttachmentRepository attachments,
+                        DailyLogService dailyLogService) {
         this.orders = orders;
         this.projects = projects;
         this.projectSuppliers = projectSuppliers;
@@ -72,6 +76,7 @@ public class OrderService {
         this.access = access;
         this.paymentService = paymentService;
         this.attachments = attachments;
+        this.dailyLogService = dailyLogService;
     }
 
     /**
@@ -208,16 +213,16 @@ public class OrderService {
     }
 
     /**
-     * Ordered, delivered and confirmed quantity per item and unit, over all orders that aren't
-     * rejected or cancelled. Usage from the daily log will be subtracted later.
+     * Ordered, delivered, confirmed and used quantity per item and unit, over all orders that aren't
+     * rejected or cancelled plus the daily log. An item used but never ordered still shows, with
+     * negative stock, so the mismatch is visible.
      */
     @Transactional(readOnly = true)
     public List<StockResponse> stock(Long projectId) {
         Map<String, BigDecimal[]> totals = new TreeMap<>();
-        for (PurchaseOrder order : orders.findByProjectIdAndStatusNotIn(projectId, DEAD)) {
+        for (PurchaseOrder order : liveOrders(projectId)) {
             for (OrderLine line : order.getLines()) {
-                BigDecimal[] t = totals.computeIfAbsent(line.getItem() + "|" + line.getUnit(),
-                        k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO});
+                BigDecimal[] t = totals.computeIfAbsent(line.getItem() + "|" + line.getUnit(), k -> zeros());
                 t[0] = t[0].add(line.getQuantity());
                 t[1] = t[1].add(line.getDeliveredQty());
                 if (line.getDeliveryStatus() == DeliveryStatus.CONFIRMED) {
@@ -225,11 +230,25 @@ public class OrderService {
                 }
             }
         }
+        for (UsedItem used : dailyLogService.usedTotals(projectId).values()) {
+            BigDecimal[] t = totals.computeIfAbsent(used.key(), k -> zeros());
+            t[3] = t[3].add(used.quantity());
+        }
         return totals.entrySet().stream().map(e -> {
             String[] key = e.getKey().split("\\|");
             BigDecimal[] t = e.getValue();
-            return new StockResponse(key[0], key[1], t[0], t[1], t[2]);
+            return new StockResponse(key[0], key[1], t[0], t[1], t[2], t[3], t[1].subtract(t[3]));
         }).toList();
+    }
+
+    /** The project's orders that count (not rejected or cancelled), with supplier and lines. */
+    @Transactional(readOnly = true)
+    public List<PurchaseOrder> liveOrders(Long projectId) {
+        return orders.findByProjectIdAndStatusNotIn(projectId, DEAD);
+    }
+
+    private static BigDecimal[] zeros() {
+        return new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO};
     }
 
     private OrderResponse change(Long projectId, Long orderId, Consumer<PurchaseOrder> action) {

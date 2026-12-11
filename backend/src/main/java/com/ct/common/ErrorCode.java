@@ -26,6 +26,8 @@ public enum ErrorCode {
     INVALID_PAYEE(HttpStatus.BAD_REQUEST, "The other party must be an active member of the project other than an owner"),
     FILE_REQUIRED(HttpStatus.BAD_REQUEST, "Choose a file to attach"),
     INVALID_FILE_TYPE(HttpStatus.BAD_REQUEST, "Only photos (JPEG, PNG, WebP) and PDFs can be attached"),
+    DUPLICATE_LOG_ITEM(HttpStatus.BAD_REQUEST, "Each item and unit can appear only once in a day's log"),
+    DAILY_LOG_EMPTY(HttpStatus.BAD_REQUEST, "Add at least one item used or a note"),
     INVALID_ATTACHMENT_PURPOSE(HttpStatus.BAD_REQUEST, "purpose must be DELIVERY or BILL here"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
@@ -49,6 +51,7 @@ public enum ErrorCode {
     ORDER_NOT_FOUND(HttpStatus.NOT_FOUND, "Order not found"),
     ORDER_LINE_NOT_FOUND(HttpStatus.NOT_FOUND, "Order line not found"),
     ATTACHMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Attachment not found"),
+    DAILY_LOG_NOT_FOUND(HttpStatus.NOT_FOUND, "Nothing was logged for this day"),
 
     // 405 / 413 / 415
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "This HTTP method is not supported here"),
@@ -76,6 +79,7 @@ public enum ErrorCode {
     OVERPAYMENT(HttpStatus.CONFLICT, "Payment is more than the balance due"),
     ATTACHMENT_LOCKED(HttpStatus.CONFLICT,
             "Files can't be added or removed here any more (confirmed, done, approved or closed)"),
+    DAILY_LOG_CLOSED(HttpStatus.CONFLICT, "This day's log can't be changed any more (or the day hasn't come yet)"),
     TOO_MANY_ATTACHMENTS(HttpStatus.CONFLICT, "This item already has the most files allowed"),
     DATA_CONFLICT(HttpStatus.CONFLICT, "This conflicts with existing data"),
     CONCURRENT_UPDATE(HttpStatus.CONFLICT, "This was changed by someone else; reload and try again"),

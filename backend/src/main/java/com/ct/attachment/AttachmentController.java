@@ -3,6 +3,7 @@ package com.ct.attachment;
 import com.ct.attachment.dto.AttachmentResponse;
 import jakarta.validation.constraints.Positive;
 import org.springframework.core.io.InputStreamResource;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpStatus;
@@ -22,6 +23,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDate;
 
 /**
  * Photos and PDFs (roadmap F19). Uploads are multipart with one {@code file} part and go on the item
@@ -68,6 +70,16 @@ public class AttachmentController {
                                              @PathVariable @Positive Long milestoneId,
                                              @RequestPart("file") MultipartFile file) {
         return attachmentService.addToMilestone(projectId, milestoneId, file);
+    }
+
+    /** Site photo for a day's log; the day must be logged first and still be open. */
+    @PostMapping(path = "/daily-logs/{date}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("@access.can(#projectId, 'LOG_WORK')")
+    public AttachmentResponse addToDailyLog(@PathVariable @Positive Long projectId,
+                                            @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+                                            @RequestPart("file") MultipartFile file) {
+        return attachmentService.addToDailyLog(projectId, date, file);
     }
 
     /**

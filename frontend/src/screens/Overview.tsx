@@ -1,13 +1,14 @@
 /**
- * Project overview. On a phone: the building section, "Needs you", money, people.
+ * Project overview. On a phone: the building section, "Needs you" (with mismatch alerts), the day on
+ * site, money, people.
  * On a desktop the same page widens into the dashboard and adds stock, payment terms and recent payments.
  */
 import { useState, type FormEvent } from 'react'
 import { api, type Page as ApiPage, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
-import { day, itemName, memberRoles, unitName, modeName, milestoneStatusName, qty, roleName, rupees, stageName } from '../format'
-import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs } from '../ui'
-import { needsFor, readyOn } from '../rules'
+import { addDays, day, deliveryName, itemName, memberRoles, modeName, milestoneStatusName, qty, roleName, rupees, stageName, todayIso, unitName } from '../format'
+import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs, StockTable } from '../ui'
+import { canLogWork, needsFor, readyOn } from '../rules'
 
 interface Ctx { projectId: number; role: Role; me: number }
 
@@ -25,13 +26,14 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
     // A page of 6 for the table; `sum` is the total paid over all payments.
     emptyPage(api.payments(projectId, { size: 6 })),
     api.agreements(projectId, { waiting: true, size: 50 }).then((p) => p.items),
+    api.alerts(projectId),
   ]), `overview-${projectId}`)
   const start = useAction()
 
   if (!data) return <Loading error={error} />
-  const [project, stages, milestones, orders, members, suppliers, stock, paymentPage, agreements] = data
+  const [project, stages, milestones, orders, members, suppliers, stock, paymentPage, agreements, alerts] = data
   const payments = paymentPage.items
-  const needs = needsFor({ projectId, me, role, stages, milestones, orders, agreements })
+  const needs = needsFor({ projectId, me, role, stages, milestones, orders, agreements, alerts })
   const owner = role === 'OWNER'
 
   const paid = paymentPage.sum ?? 0
@@ -61,6 +63,10 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
         </div>
       )}
 
+      {project.status === 'ACTIVE' && canLogWork(role) && (
+        <a className="btn log-link" href={`#/p/${projectId}/log`}>Log material used today</a>
+      )}
+
       <div className="wide-row">
         <section className="panel grow" aria-label="Building progress by floor">
           <BuildingSection projectId={projectId} stages={stages} />
@@ -82,6 +88,8 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
         </section>
       </div>
 
+      {project.status !== 'PLANNING' && <DaySummary projectId={projectId} />}
+
       <section aria-labelledby="money">
         <h2 id="money">Money</h2>
         <dl className="figures num">
@@ -95,18 +103,7 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
       <div className="wide-row desk-only">
         <section aria-labelledby="stock">
           <h2 id="stock">Stock on site</h2>
-          {stock.length === 0 ? <p className="muted">Nothing ordered yet.</p> : (
-            <div className="table-box">
-              <table className="t num">
-                <thead><tr><th scope="col">Item</th><th scope="col" className="r">Ordered</th><th scope="col" className="r">Delivered</th><th scope="col" className="r">Checked</th></tr></thead>
-                <tbody>
-                  {stock.map((s) => (
-                    <tr key={`${s.item}-${s.unit}`}><td>{itemName(s.item)}</td><td className="r">{qty(s.ordered)} {unitName(s.unit)}</td><td className="r">{qty(s.delivered)}</td><td className="r">{qty(s.confirmed)}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <StockTable stock={stock} />
         </section>
         <section aria-labelledby="terms">
           <h2 id="terms">Payment terms</h2>
@@ -204,5 +201,60 @@ function AddPeople({ projectId, onAdded }: { projectId: number; onAdded: () => v
         <ErrorText error={action.error} />
       </form>
     </details>
+  )
+}
+
+/**
+ * What happened on site on one day (F24): material used, deliveries, stages started or finished and
+ * money paid (only for those who see payments). Today by default; the owner can step back a day.
+ */
+function DaySummary({ projectId }: { projectId: number }) {
+  const today = todayIso()
+  const [date, setDate] = useState(today)
+  const { data, error } = useLoad(() => api.summary(projectId, date), `summary-${projectId}-${date}`)
+  const yesterday = addDays(today, -1)
+
+  return (
+    <section aria-labelledby="day">
+      <div className="row">
+        <h2 id="day">{date === today ? 'Today on site' : `On site, ${day(date)}`}</h2>
+        <input type="date" className="day-pick" aria-label="Day" max={today} value={date} onChange={(e) => setDate(e.target.value || today)} />
+      </div>
+      <div className="chips-row" role="group" aria-label="Day" style={{ marginBottom: 10 }}>
+        <button type="button" className="chip" aria-pressed={date === today} onClick={() => setDate(today)}>Today</button>
+        <button type="button" className="chip" aria-pressed={date === yesterday} onClick={() => setDate(yesterday)}>Yesterday</button>
+      </div>
+      {!data ? <Loading error={error} /> : (
+        <ul className="list summary">
+          <li className="item"><span><strong>Material used</strong>
+            {data.log && data.log.items.length > 0
+              ? <span className="small num">{data.log.items.map((i) => `${qty(i.quantity)} ${unitName(i.unit)} ${itemName(i.item).toLowerCase()}`).join(', ')}</span>
+              : <span className={`small${data.log ? ' muted' : ' waiting'}`}>{data.log ? 'None' : 'Not logged yet'}</span>}
+            {data.log?.note && <span className="small muted">“{data.log.note}”</span>}
+            {data.log && <a className="small" href={`#/p/${projectId}/log?date=${date}`}>
+              {data.log.attachments.length > 0 ? `See the log and ${data.log.attachments.length} photo${data.log.attachments.length === 1 ? '' : 's'}` : 'See the log'}</a>}
+          </span></li>
+          <li className="item"><span><strong>Deliveries</strong>
+            {data.deliveries.length === 0 ? <span className="small muted">None</span> : data.deliveries.map((d) => (
+              <a key={d.lineId} className="small num" style={{ display: 'block' }} href={`#/p/${projectId}/orders/${d.orderId}`}>
+                {d.supplierName ?? 'Supplier'}: {itemName(d.item).toLowerCase()}, {qty(d.deliveredQty)} {unitName(d.unit)} so far. {deliveryName[d.deliveryStatus]}.
+              </a>
+            ))}
+          </span></li>
+          <li className="item"><span><strong>Stages</strong>
+            {data.stages.length === 0 ? <span className="small muted">No change</span> : data.stages.map((s) => (
+              <a key={s.id} className="small" style={{ display: 'block' }} href={`#/p/${projectId}/stages/${s.id}`}>
+                {s.finished ? 'Finished' : 'Started'} {stageName(s).toLowerCase()}
+              </a>
+            ))}
+          </span></li>
+          {data.paidTotal != null && (
+            <li className="item"><span><strong>Paid</strong>
+              <span className="small num">{data.paidTotal > 0 ? `${rupees(data.paidTotal)} in ${data.payments?.length} payment${data.payments?.length === 1 ? '' : 's'}` : 'Nothing'}</span>
+            </span></li>
+          )}
+        </ul>
+      )}
+    </section>
   )
 }

@@ -15,9 +15,9 @@ export type OrderStatus = 'PLACED' | 'ACCEPTED' | 'PARTLY_DELIVERED' | 'DELIVERE
 export type DeliveryStatus = 'PENDING' | 'RECORDED' | 'CONFIRMED' | 'DISPUTED'
 export type PaymentKind = 'ADVANCE' | 'PART' | 'FINAL'
 export type PaymentStatus = 'UNPAID' | 'ADVANCE_PAID' | 'PARTLY_PAID' | 'PAID'
-export type AttachmentPurpose = 'DELIVERY' | 'BILL' | 'SIGN_OFF' | 'PAYMENT_REQUEST'
+export type AttachmentPurpose = 'DELIVERY' | 'BILL' | 'SIGN_OFF' | 'PAYMENT_REQUEST' | 'DAILY_LOG'
 
-/** A photo or PDF on a delivery, bill, stage or payment request. The bytes come from `api.file`. */
+/** A photo or PDF on a delivery, bill, stage, payment request or day's log. The bytes come from `api.file`. */
 export interface Attachment {
   id: number; purpose: AttachmentPurpose; fileName: string; contentType: string; sizeBytes: number
   uploadedBy: number | null; uploadedAt: string
@@ -78,7 +78,28 @@ export interface Order {
   id: number; supplierId: number; supplierName: string | null; supplierPhone: string; status: OrderStatus
   notes: string | null; lines: OrderLine[]; money: Money | null; payments: Payment[] | null; placedBy: number; placedAt: string
 }
-export interface Stock { item: string; unit: string; ordered: number; delivered: number; confirmed: number }
+/** inStock = delivered minus used (daily log); below zero means more was logged than delivered. */
+export interface Stock { item: string; unit: string; ordered: number; delivered: number; confirmed: number; used: number; inStock: number }
+export interface UsedItem { item: string; unit: string; quantity: number }
+/** One day's site log (date is yyyy-mm-dd); `editable` follows config daily-log.edit-days. */
+export interface DailyLog {
+  id: number; date: string; note: string | null; items: UsedItem[]; attachments: Attachment[]; editable: boolean
+  loggedBy: number | null; updatedBy: number | null; updatedAt: string
+}
+
+export type AlertType = 'OVERUSED' | 'DELIVERY_DISPUTED' | 'DELIVERY_UNCONFIRMED'
+/** A mismatch for the owner (F23). Order fields are set on delivery alerts only. */
+export interface Alert {
+  type: AlertType; item: string; unit: string; quantity: number; orderId: number | null; lineId: number | null
+  supplierName: string | null; since: string | null
+}
+/** One day on site (F24). payments/paidTotal are null without VIEW_PAYMENTS. */
+export interface Summary {
+  date: string; log: DailyLog | null
+  deliveries: { orderId: number; lineId: number; supplierName: string | null; item: string; unit: string; deliveredQty: number; deliveryStatus: DeliveryStatus }[]
+  stages: { id: number; stageCode: string; floor: number | null; status: StageStatus; started: boolean; finished: boolean }[]
+  payments: Payment[] | null; paidTotal: number | null; alerts: Alert[]
+}
 
 /** An error answer from the backend. `code` comes from the backend's ErrorCode enum. */
 export class ApiError extends Error {
@@ -237,6 +258,17 @@ export const api = {
     request<Order>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/${ok ? 'confirm' : 'dispute'}`),
   stock: (id: number) => request<Stock[]>('GET', `${p(id)}/stock`),
 
+  /** The day's log, or null when nothing was logged that day. */
+  dailyLog: (id: number, date: string) => request<DailyLog>('GET', `${p(id)}/daily-logs/${date}`)
+    .catch((e: unknown) => { if (e instanceof ApiError && e.code === 'DAILY_LOG_NOT_FOUND') return null; throw e }),
+  dailyLogs: (id: number, query?: ListQuery) => request<Page<DailyLog>>('GET', `${p(id)}/daily-logs${qs(query)}`),
+  /** Replaces the whole day. */
+  saveDailyLog: (id: number, date: string, body: { items: UsedItem[]; note?: string }) =>
+    request<DailyLog>('PUT', `${p(id)}/daily-logs/${date}`, body),
+
+  alerts: (id: number) => request<Alert[]>('GET', `${p(id)}/alerts`),
+  summary: (id: number, date?: string) => request<Summary>('GET', `${p(id)}/summary${qs({ date })}`),
+
   /** Delivery photo or dealer bill on an order line. */
   addLineFile: (id: number, orderId: number, lineId: number, purpose: 'DELIVERY' | 'BILL', file: Blob, name: string) =>
     request<Attachment>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/attachments?purpose=${purpose}`, upload(file, name)),
@@ -244,6 +276,8 @@ export const api = {
     request<Attachment>('POST', `${p(id)}/stages/${stageId}/attachments`, upload(file, name)),
   addMilestoneFile: (id: number, milestoneId: number, file: Blob, name: string) =>
     request<Attachment>('POST', `${p(id)}/milestones/${milestoneId}/attachments`, upload(file, name)),
+  addDailyLogFile: (id: number, date: string, file: Blob, name: string) =>
+    request<Attachment>('POST', `${p(id)}/daily-logs/${date}/attachments`, upload(file, name)),
   removeFile: (id: number, attachmentId: number) => request<void>('DELETE', `${p(id)}/attachments/${attachmentId}`),
   /** The file's bytes; images can't use a plain <img src> because the API needs the token. */
   file: (id: number, attachmentId: number) => send('GET', `${p(id)}/attachments/${attachmentId}/file`).then((r) => r.blob()),
