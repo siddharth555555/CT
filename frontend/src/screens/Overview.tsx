@@ -3,7 +3,7 @@
  * On a desktop the same page widens into the dashboard and adds stock, payment terms and recent payments.
  */
 import { useState, type FormEvent } from 'react'
-import { api, type Role } from '../api'
+import { api, type Page as ApiPage, type Role } from '../api'
 import { useAction, useLoad } from '../hooks'
 import { day, itemName, memberRoles, unitName, modeName, milestoneStatusName, qty, roleName, rupees, stageName } from '../format'
 import { BuildingSection, ErrorText, Loading, NeedsList, Page, ProjectTabs } from '../ui'
@@ -13,20 +13,28 @@ interface Ctx { projectId: number; role: Role; me: number }
 
 /** Data some roles may not see (orders, payments) loads as empty instead of failing the page. */
 const orEmpty = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[])
+const emptyPage = <T,>(p: Promise<ApiPage<T>>) =>
+  p.catch((): ApiPage<T> => ({ items: [], total: 0, page: 0, size: 0, sum: 0 }))
 
 export default function Overview({ projectId, role, me, onChanged }: Ctx & { onChanged: () => void }) {
   const { data, error, reload } = useLoad(() => Promise.all([
-    api.project(projectId), api.stages(projectId), api.milestones(projectId), orEmpty(api.orders(projectId)),
-    api.members(projectId), orEmpty(api.suppliers(projectId)), api.stock(projectId), orEmpty(api.payments(projectId)),
+    api.project(projectId), api.stages(projectId),
+    api.milestones(projectId, { size: 200, sort: 'oldest' }).then((p) => p.items),
+    emptyPage(api.orders(projectId, { size: 200 })).then((p) => p.items),
+    api.members(projectId), orEmpty(api.suppliers(projectId)), api.stock(projectId),
+    // A page of 6 for the table; `sum` is the total paid over all payments.
+    emptyPage(api.payments(projectId, { size: 6 })),
+    api.agreements(projectId, { waiting: true, size: 50 }).then((p) => p.items),
   ]), `overview-${projectId}`)
   const start = useAction()
 
   if (!data) return <Loading error={error} />
-  const [project, stages, milestones, orders, members, suppliers, stock, payments] = data
-  const needs = needsFor({ projectId, me, role, stages, milestones, orders })
+  const [project, stages, milestones, orders, members, suppliers, stock, paymentPage, agreements] = data
+  const payments = paymentPage.items
+  const needs = needsFor({ projectId, me, role, stages, milestones, orders, agreements })
   const owner = role === 'OWNER'
 
-  const paid = payments.reduce((sum, p) => sum + p.amount, 0)
+  const paid = paymentPage.sum ?? 0
   // Owed only for what has arrived: delivered value minus paid, per order (advances can make it negative).
   const owedToSuppliers = orders.reduce((sum, o) => {
     const deliveredValue = o.lines.reduce((v, l) => v + l.deliveredQty * (l.rate ?? 0), 0)
@@ -125,7 +133,7 @@ export default function Overview({ projectId, role, me, onChanged }: Ctx & { onC
             <table className="t num">
               <thead><tr><th scope="col">Date</th><th scope="col">For</th><th scope="col">Mode</th><th scope="col" className="r">Amount</th></tr></thead>
               <tbody>
-                {payments.slice(0, 6).map((p) => (
+                {payments.map((p) => (
                   <tr key={p.id}><td>{day(p.paidOn)}</td>
                     <td>{p.orderId ? `Order ${p.orderId}` : milestones.find((m) => m.id === p.milestoneId)?.title ?? 'Payment terms'}</td>
                     <td>{modeName(p.mode)}</td><td className="r">{rupees(p.amount)}</td></tr>

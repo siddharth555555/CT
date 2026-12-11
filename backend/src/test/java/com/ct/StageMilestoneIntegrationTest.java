@@ -154,21 +154,45 @@ class StageMilestoneIntegrationTest extends ApiTestSupport {
                 .andExpect(status().isConflict())
                 .andExpect(code("STAGE_NOT_DONE"));
 
-        // Architect proposes their fee; owner declines, architect revises, owner accepts
+        // Architect proposes their fee; owner sends back a lower amount; architect meets halfway; owner accepts
         long fee = idAt(propose(architect, projectId, "{\"title\":\"Design fee\",\"amount\":50000,"
-                        + "\"payeeUserId\":" + architectId + "}")
+                        + "\"payeeUserId\":" + architectId + ",\"terms\":\"Drawings and approvals\"}")
+                .andExpect(jsonPath("$.roundNo").value(1))
                 .andReturn().getResponse().getContentAsString(), "$.id");
         action(contractor, projectId, fee, "accept").andExpect(status().isForbidden());
-        mvc.perform(post("/projects/{id}/milestones/{mid}/decline", projectId, fee)
-                        .header("Authorization", bearer(owner))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"note\":\"Too high\"}"))
-                .andExpect(jsonPath("$.status").value("DECLINED"))
-                .andExpect(jsonPath("$.decisionNote").value("Too high"));
-        revise(architect, projectId, fee, "{\"title\":\"Design fee\",\"amount\":45000,\"payeeUserId\":" + architectId + "}")
+        counter(architect, projectId, fee, "{\"title\":\"Design fee\",\"amount\":48000,\"payeeUserId\":" + architectId + "}")
+                .andExpect(status().isForbidden())
+                .andExpect(code("ACCESS_DENIED"));
+        counter(owner, projectId, fee, "{\"title\":\"Design fee\",\"amount\":40000,\"payeeUserId\":" + architectId
+                + ",\"terms\":\"Drawings, approvals and 2 site visits\",\"note\":\"Add site visits\"}")
                 .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.roundNo").value(2))
+                .andExpect(jsonPath("$.proposedBy").value(ownerId));
+        action(owner, projectId, fee, "accept").andExpect(status().isForbidden());
+        counter(architect, projectId, fee, "{\"title\":\"Design fee\",\"amount\":45000,\"payeeUserId\":" + ownerId + "}")
+                .andExpect(code("INVALID_PAYEE"));
+        counter(architect, projectId, fee, "{\"title\":\"Design fee\",\"amount\":45000,\"payeeUserId\":" + architectId
+                + ",\"terms\":\"Drawings, approvals and 2 site visits\"}")
+                .andExpect(jsonPath("$.roundNo").value(3))
                 .andExpect(jsonPath("$.amount").value(45000));
+        mvc.perform(get("/projects/{id}/milestones", projectId).param("waiting", "true")
+                        .header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].id").value(fee));
         action(owner, projectId, fee, "accept").andExpect(jsonPath("$.status").value("AGREED"));
+        mvc.perform(get("/projects/{id}/milestones/{mid}", projectId, fee).header("Authorization", bearer(contractor)))
+                .andExpect(jsonPath("$.roundNo").value(3))
+                .andExpect(jsonPath("$.agreedBy").value(ownerId));
+        mvc.perform(get("/projects/{id}/milestones/{mid}", projectId, 999999).header("Authorization", bearer(owner)))
+                .andExpect(code("MILESTONE_NOT_FOUND"));
+        counter(architect, projectId, fee, "{\"title\":\"Design fee\",\"amount\":1,\"payeeUserId\":" + architectId + "}")
+                .andExpect(code("ACCESS_DENIED"));
+        mvc.perform(get("/projects/{id}/milestones/{mid}/rounds", projectId, fee).header("Authorization", bearer(contractor)))
+                .andExpect(jsonPath("$", hasSize(3)))
+                .andExpect(jsonPath("$[0].amount").value(50000))
+                .andExpect(jsonPath("$[1].note").value("Add site visits"))
+                .andExpect(jsonPath("$[1].proposedBy").value(ownerId))
+                .andExpect(jsonPath("$[2].proposedBy").value(architectId));
 
         // Only the payee requests; owner approves (works before Start for planning fees)
         action(contractor, projectId, fee, "request").andExpect(status().isForbidden());
@@ -180,13 +204,26 @@ class StageMilestoneIntegrationTest extends ApiTestSupport {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"milestoneId\":" + foundationPay + ",\"amount\":10000,\"mode\":\"UPI\",\"kind\":\"ADVANCE\"}"))
                 .andExpect(status().isCreated());
-        revise(owner, projectId, foundationPay, "{\"title\":\"Foundation\",\"amount\":1,\"payeeUserId\":" + contractorId + "}")
+        counter(contractor, projectId, foundationPay, "{\"title\":\"Foundation\",\"amount\":1,\"payeeUserId\":" + contractorId + "}")
                 .andExpect(code("INVALID_MILESTONE_STATE"));
 
-        mvc.perform(get("/projects/{id}/milestones", projectId).header("Authorization", bearer(contractor)))
-                .andExpect(jsonPath("$", hasSize(2)))
-                .andExpect(jsonPath("$[0].money.paid").value(10000))
-                .andExpect(jsonPath("$[0].money.status").value("ADVANCE_PAID"));
+        mvc.perform(get("/projects/{id}/milestones", projectId).param("sort", "oldest")
+                        .header("Authorization", bearer(contractor)))
+                .andExpect(jsonPath("$.items", hasSize(2)))
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[0].money.paid").value(10000))
+                .andExpect(jsonPath("$.items[0].money.status").value("ADVANCE_PAID"));
+        mvc.perform(get("/projects/{id}/milestones", projectId).param("q", "design").param("status", "APPROVED,AGREED")
+                        .header("Authorization", bearer(contractor)))
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].terms").value("Drawings, approvals and 2 site visits"));
+
+        // A proposal can be withdrawn by its sender, only while it waits for an answer
+        long extra = idAt(propose(contractor, projectId, "{\"title\":\"Extra\",\"amount\":5000,\"payeeUserId\":" + contractorId + "}")
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        action(owner, projectId, extra, "withdraw").andExpect(status().isForbidden());
+        action(contractor, projectId, extra, "withdraw").andExpect(jsonPath("$.status").value("WITHDRAWN"));
+        action(owner, projectId, extra, "accept").andExpect(code("INVALID_MILESTONE_STATE"));
     }
 
     @Test
@@ -246,8 +283,8 @@ class StageMilestoneIntegrationTest extends ApiTestSupport {
                 .content(json));
     }
 
-    private ResultActions revise(String token, long projectId, long milestoneId, String json) throws Exception {
-        return mvc.perform(put("/projects/{id}/milestones/{mid}", projectId, milestoneId)
+    private ResultActions counter(String token, long projectId, long milestoneId, String json) throws Exception {
+        return mvc.perform(post("/projects/{id}/milestones/{mid}/counter", projectId, milestoneId)
                 .header("Authorization", bearer(token))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(json));

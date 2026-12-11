@@ -3,11 +3,13 @@
  *   #/                         your sites
  *   #/supplier                 supplier's own orders across sites
  *   #/p/:id                    project overview          #/p/:id/stages[/:stageId]
- *   #/p/:id/orders[/:orderId]  orders and stock          #/p/:id/money
+ *   #/p/:id/orders[/:orderId]  orders and stock          #/p/:id/money?view=agreements|terms|ledger
+ *   #/p/:id/agreements/:id     one agreement             #/p/:id/terms/:id   one set of payment terms
+ * List filters live in the query after "?" (see filters.tsx).
  */
 import { useEffect, useState } from 'react'
 import { api, session, SESSION_ENDED, type ProjectSummary, type User } from './api'
-import { useLoad, useRoute } from './hooks'
+import { useLoad, useRoute, type Route } from './hooks'
 import { Loading } from './ui'
 import Login from './screens/Login'
 import Sites from './screens/Sites'
@@ -17,6 +19,8 @@ import StageDetail from './screens/StageDetail'
 import Orders from './screens/Orders'
 import OrderDetail from './screens/OrderDetail'
 import Money from './screens/Money'
+import AgreementDetail from './screens/AgreementDetail'
+import TermsDetail from './screens/TermsDetail'
 import SupplierHome from './screens/SupplierHome'
 
 export default function App() {
@@ -36,33 +40,36 @@ function SignedIn({ user, onLogout }: { user: User; onLogout: () => void }) {
   const route = useRoute()
   const projects = useLoad(api.projects, `projects-${user.id}`)
   const list = projects.data ?? []
-  const projectId = route[0] === 'p' ? Number(route[1]) : undefined
+  const projectId = route.parts[0] === 'p' ? Number(route.parts[1]) : undefined
   const isSupplier = list.some((p) => p.myRole === 'SUPPLIER')
 
   return (
     <div className="app">
-      <Sidebar projects={list} current={projectId} supplierView={route[0] === 'supplier'} isSupplier={isSupplier} user={user} onLogout={onLogout} />
+      <Sidebar projects={list} current={projectId} supplierView={route.parts[0] === 'supplier'} isSupplier={isSupplier} user={user} onLogout={onLogout} />
       <Screen route={route} user={user} projects={projects.data} error={projects.error} reloadProjects={projects.reload} />
     </div>
   )
 }
 
 function Screen({ route, user, projects, error, reloadProjects }: {
-  route: string[]; user: User; projects: ProjectSummary[] | undefined; error?: string; reloadProjects: () => void
+  route: Route; user: User; projects: ProjectSummary[] | undefined; error?: string; reloadProjects: () => void
 }) {
+  const { parts, query } = route
   if (!projects) return <Loading error={error} />
-  if (route[0] === 'supplier') return <SupplierHome />
-  if (route[0] !== 'p') return <Sites projects={projects} onCreated={reloadProjects} />
+  if (parts[0] === 'supplier') return <SupplierHome query={query} />
+  if (parts[0] !== 'p') return <Sites projects={projects} onCreated={reloadProjects} />
 
-  const projectId = Number(route[1])
+  const projectId = Number(parts[1])
   const summary = projects.find((p) => p.id === projectId)
   if (!Number.isInteger(projectId) || !summary) return <Loading error="This site isn’t in your list." />
   const ctx = { projectId, role: summary.myRole, me: user.id }
 
-  const [section, child] = [route[2], route[3] ? Number(route[3]) : undefined]
-  if (section === 'stages') return child ? <StageDetail {...ctx} stageId={child} /> : <Stages {...ctx} />
-  if (section === 'orders') return child ? <OrderDetail {...ctx} orderId={child} /> : <Orders {...ctx} />
-  if (section === 'money') return <Money {...ctx} />
+  const [section, child] = [parts[2], parts[3] ? Number(parts[3]) : undefined]
+  if (section === 'stages') return child ? <StageDetail {...ctx} stageId={child} /> : <Stages {...ctx} query={query} />
+  if (section === 'orders') return child ? <OrderDetail {...ctx} orderId={child} /> : <Orders {...ctx} query={query} />
+  if (section === 'money') return <Money {...ctx} query={query} />
+  if (section === 'agreements' && child) return <AgreementDetail {...ctx} agreementId={child} />
+  if (section === 'terms' && child) return <TermsDetail {...ctx} milestoneId={child} />
   return <Overview {...ctx} onChanged={reloadProjects} />
 }
 

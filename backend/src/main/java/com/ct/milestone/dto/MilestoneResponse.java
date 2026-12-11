@@ -7,16 +7,12 @@ import com.ct.payment.PaymentSummary;
 import java.math.BigDecimal;
 import java.time.Instant;
 
-/**
- * @param stageCode  null if the milestone isn't tied to a stage
- * @param stageFloor floor of the linked stage, if per-floor
- * @param money      amount / paid / balance / payment status
- */
+/** A milestone as it stands now: its current round's terms, who acts next, and money against it. */
 public record MilestoneResponse(Long id, String title, BigDecimal amount, Long payeeUserId, String payeeName,
-                                Long stageId, String stageCode, Integer stageFloor, MilestoneStatus status,
-                                Long proposedBy, Long agreedBy, Instant agreedAt, Long requestedBy,
-                                Instant requestedAt, Long decidedBy, Instant decidedAt, String decisionNote,
-                                PaymentSummary money) {
+                                Long stageId, String stageCode, Integer stageFloor, String terms, int roundNo,
+                                MilestoneStatus status, Long proposedBy, Long agreedBy, Instant agreedAt,
+                                Long requestedBy, Instant requestedAt, Long decidedBy, Instant decidedAt,
+                                String decisionNote, Instant createdAt, PaymentSummary money) {
 
     public static MilestoneResponse from(Milestone m, PaymentSummary money) {
         return new MilestoneResponse(m.getId(), m.getTitle(), m.getAmount(),
@@ -25,7 +21,8 @@ public record MilestoneResponse(Long id, String title, BigDecimal amount, Long p
                 m.getStage() == null ? null : m.getStage().getId(),
                 m.getStage() == null ? null : m.getStage().getStageCode(),
                 m.getStage() == null ? null : m.getStage().getFloor(),
-                m.getStatus(), m.getProposedBy(), m.getAgreedBy(), m.getAgreedAt(), m.getRequestedBy(),
-                m.getRequestedAt(), m.getDecidedBy(), m.getDecidedAt(), m.getDecisionNote(), money);
+                m.getTerms(), m.getRoundNo(), m.getStatus(), m.getProposedBy(), m.getAgreedBy(), m.getAgreedAt(),
+                m.getRequestedBy(), m.getRequestedAt(), m.getDecidedBy(), m.getDecidedAt(), m.getDecisionNote(),
+                m.getCreatedAt(), money);
     }
 }

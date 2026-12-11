@@ -10,7 +10,7 @@ import { readyOn } from '../rules'
 
 export default function StageDetail({ projectId, role, stageId }: { projectId: number; role: Role; me: number; stageId: number }) {
   const { data, error, reload } = useLoad(
-    () => Promise.all([api.stages(projectId), api.milestones(projectId)]), `stage-${projectId}-${stageId}`)
+    () => Promise.all([api.stages(projectId), api.milestones(projectId, { size: 200 }).then((p) => p.items)]), `stage-${projectId}-${stageId}`)
   const action = useAction()
 
   if (!data) return <Loading error={error} />

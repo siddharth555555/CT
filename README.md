@@ -59,9 +59,12 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `PUT .../stages/{stageId}` | `UPDATE_STAGE`, and the caller must be OWNER or the stage's own role |
 | `POST .../stages/{stageId}/sign-off` | `SIGN_OFF`, and the caller's role must be the stage's sign-off role |
 | `PUT .../stages/{stageId}/plan` | `EDIT_PROJECT`: planned start / end |
-| `POST /projects/{id}/milestones`, `PUT .../{id}` | `PROPOSE_MILESTONE`: owner or the payee proposes / revises terms |
-| `POST .../milestones/{id}/accept` / `decline` | `PROPOSE_MILESTONE`: the side that didn't propose |
-| `GET /projects/{id}/milestones` | `VIEW_PROJECT`; each shows amount, paid, balance |
+| `POST /projects/{id}/milestones` | `PROPOSE_TERMS`: owner or the payee proposes (round 1) |
+| `POST .../milestones/{id}/counter` / `accept` / `decline` | `PROPOSE_TERMS`: the side answering the current round; counter = changed terms, the next round |
+| `POST .../milestones/{id}/withdraw` | `PROPOSE_TERMS`: the side that sent the current round |
+| `GET /projects/{id}/milestones[/{id}]`, `.../{id}/rounds` | `VIEW_PROJECT`; each shows amount, paid, balance; rounds = every version with a note |
+| `POST /projects/{id}/agreements`, `.../{id}/counter` / `accept` / `decline` / `withdraw` | `PROPOSE_TERMS`, same turn rules as milestones |
+| `GET /projects/{id}/agreements[/{id}]`, `.../{id}/rounds` | `VIEW_PROJECT` |
 | `POST .../milestones/{id}/request` / `approve` / `reject` | `REQUEST_MILESTONE` (payee only) / `APPROVE_MILESTONE` (owner) |
 | `POST /projects/{id}/orders` / `.../cancel` | `PLACE_ORDER` (OWNER, CONTRACTOR) |
 | `GET /projects/{id}/orders[/{orderId}]` | `VIEW_ORDERS`; a supplier sees only their own orders |
@@ -72,6 +75,18 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `POST /projects/{id}/payments` / `GET` | `RECORD_PAYMENT` / `VIEW_PAYMENTS` (OWNER) |
 
 Non-members get `404` for a project; members without the permission get `403`.
+
+**Negotiated terms.** Agreements (contracts) and milestones (payment terms) go back and forth between the owner
+side and one party: one side proposes, the other accepts (final, locked), declines, or sends back changes (the next
+round); the sender may withdraw until it's answered. Every round is kept in `terms_round` with a note on what changed.
+
+**Lists** (`orders`, `payments`, `milestones`, `agreements`) are filtered and paged on the server and return
+`{items, total, page, size, sum}` (`sum` = total amount of all matches, on payments). Common parameters:
+`q` (search), `from` / `to` (yyyy-mm-dd, India dates, both included), `sort=newest|oldest`, `page` (from 0),
+`size` (1 to 200, default 20). Own filters: orders `status`, `supplierId`, `unchecked`; payments `mode`, `kind`,
+`orderId`, `milestoneId`; milestones `status`, `payeeUserId`, `waiting`; agreements `status`, `partyUserId`, `waiting`
+(`status` and `kind` take several values, comma-separated). Example:
+`GET /projects/1/orders?q=cement&status=PLACED,ACCEPTED&from=2026-12-01&to=2026-12-31&sort=oldest`.
 
 **Suppliers** (dealer / agent / dalal) are not members. They're shared across projects by phone, can be just a contact,
 and are linked to a user when someone logs in with that phone. On projects they're linked to they get the
@@ -105,7 +120,9 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 - `project_supplier`: project, supplier, removed_at; items in `project_supplier_item`
 - `stage_template`: the standard plan per project type (phase, code, order, floor cycle, role, sign-off role, wait days)
 - `project_stage`: project, phase, stage_code, floor, seq, role, sign-off role, wait days, status, dates, planned dates, signed off by/at (built from `stage_template` when the project is created; follows `floors`)
-- `milestone`: project, payee, stage (optional), title, amount, status, proposed / agreed / requested / decided by + at
+- `milestone`: project, payee, stage (optional), title, amount, terms text, round_no, status, proposed / agreed / requested / decided by + at
+- `agreement`: project, party, title, terms text, amount (optional), round_no, status, proposed / agreed / decided by + at
+- `terms_round`: one row per round of a milestone OR an agreement: round_no, title, amount, stage, terms, note; `created_by` = who sent it
 - `purchase_order`: project, supplier, status, notes
 - `order_line`: item, unit, quantity, rate, delivered_qty, delivered_on, delivery_status, confirmed by/at, bill_no, bill_date
 - `payment`: project, order OR milestone, amount, paid_on, mode, kind (ADVANCE/PART/FINAL), reference, note
@@ -113,7 +130,7 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V7`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`. Stage plans are in the `stage_template` table.
+Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V8`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`. Stage plans are in the `stage_template` table.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
 - Every row is validated at startup; the app won't start if any are wrong.
@@ -131,7 +148,9 @@ Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_
 | `project` | Projects and members (`dto/` for requests and responses) |
 | `supplier` | Suppliers and project linking |
 | `stage` | Stage templates and project stage plans (stage tracker) |
-| `milestone` | Payment milestones |
+| `terms` | `Negotiable` (shared round rules), `TermsRound`, `TermsSides` (whose turn) |
+| `milestone` | Payment milestones (payment terms) |
+| `agreement` | Agreements (contracts) |
 | `order` | Orders, lines (delivery + bill tracking), stock |
 | `payment` | Payment ledger and paid/balance summaries |
 
@@ -160,12 +179,16 @@ The layout is one app: phone screens below 1024 px, sidebar + dashboard above.
 | `#/p/:id` | Overview: building section by floor, "Needs you", money, people (desktop adds stock, payment terms, recent payments) | project, stages, milestones, orders, members, suppliers, stock, payments |
 | `#/p/:id/stages[/:stageId]` | Stage plan; one stage with its gates (sign-off, wait days), start / sign off / mark done | `GET/PUT /stages`, `POST /sign-off` |
 | `#/p/:id/orders[/:orderId]` | Stock and orders; place an order; per line record delivery, confirm or dispute; record a payment | orders, stock, payments |
-| `#/p/:id/money` | Payment terms: propose, agree / decline, ask, approve / reject, pay; ledger | milestones, payments |
+| `#/p/:id/money?view=` | Agreements, payment terms and the ledger, each with search, filters, dates and "Show more" | agreements, milestones, payments |
+| `#/p/:id/agreements/:aid`, `#/p/:id/terms/:mid` | Current terms, whose turn, accept / suggest changes / decline / withdraw, every round with changed lines highlighted; payment terms add ask, approve, pay | agreements or milestones, rounds |
 | `#/supplier` | Supplier's own orders across sites; accept or turn down; record deliveries | `GET /me/supplier`, orders |
 
 Code layout (`frontend/src`): `api.ts` (all endpoints and types, one error type carrying the backend `code`),
-`format.ts` (₹ and date formats, names for codes), `rules.ts` (stage readiness, who answers terms, "Needs you"),
-`hooks.ts` (route, load, action), `ui.tsx` (page frame, tabs, building section), `screens/` (one file per screen).
+`format.ts` (₹ and date formats, names for codes), `rules.ts` (stage readiness, whose turn on terms, round diffs,
+"Needs you"), `hooks.ts` (route + URL query, load, paged load, action), `filters.tsx` + `listing.ts` (the one filter
+bar: search, chips, dropdowns, date presets, sort; state kept in the URL), `terms.tsx` (round history, answer panel),
+`ui.tsx` (page frame, tabs, building section), `screens/` (one file per screen).
+Long lists (orders, payments, terms, agreements) are filtered on the server; the stage plan (about 25 rows) in the browser.
 Buttons follow the backend rules, but the backend still decides; its error message is shown next to the button.
 
 ## CI

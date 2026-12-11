@@ -2,16 +2,21 @@ package com.ct.milestone;
 
 import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
-import java.util.List;
 import java.util.Optional;
 
-public interface MilestoneRepository extends JpaRepository<Milestone, Long> {
+public interface MilestoneRepository extends JpaRepository<Milestone, Long>, JpaSpecificationExecutor<Milestone> {
 
+    /** Filtered lists load stage and payee in the same query. */
+    @Override
     @EntityGraph(attributePaths = {"stage", "payee"})
-    List<Milestone> findByProjectIdOrderByIdAsc(Long projectId);
+    Page<Milestone> findAll(Specification<Milestone> spec, Pageable pageable);
 
     @EntityGraph(attributePaths = {"stage", "payee"})
     Optional<Milestone> findByIdAndProjectId(Long id, Long projectId);

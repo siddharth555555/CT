@@ -1,11 +1,11 @@
 package com.ct.milestone;
 
 import com.ct.common.ApiException;
-import com.ct.common.BaseEntity;
 import com.ct.common.ErrorCode;
 import com.ct.project.Project;
 import com.ct.stage.ProjectStage;
 import com.ct.stage.StageStatus;
+import com.ct.terms.Negotiable;
 import com.ct.user.AppUser;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -20,13 +20,14 @@ import java.math.BigDecimal;
 import java.time.Instant;
 
 /**
- * A payment term agreed between the owner and one service provider (the payee: contractor, architect,
- * engineer...), e.g. "Plinth beam cast" for 2,00,000, optionally tied to a stage. Nothing is created
- * automatically: one side proposes, the other accepts. Every step records who and when.
+ * A payment term between the owner and one service provider (the payee: contractor, architect,
+ * engineer...), e.g. "Plinth beam cast" for 2,00,000, optionally tied to a stage, with free-text terms.
+ * Nothing is created automatically. The terms are negotiated in rounds ({@link Negotiable}) and are
+ * locked once the other side accepts; after that the payee asks for payment and the owner decides.
  */
 @Entity
 @Table(name = "milestone")
-public class Milestone extends BaseEntity {
+public class Milestone extends Negotiable {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "project_id", nullable = false)
@@ -52,70 +53,32 @@ public class Milestone extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     private MilestoneStatus status = MilestoneStatus.PROPOSED;
 
-    @Column(name = "proposed_by")
-    private Long proposedBy;
-
-    @Column(name = "agreed_by")
-    private Long agreedBy;
-
-    @Column(name = "agreed_at")
-    private Instant agreedAt;
-
     @Column(name = "requested_by")
     private Long requestedBy;
 
     @Column(name = "requested_at")
     private Instant requestedAt;
 
-    @Column(name = "decided_by")
-    private Long decidedBy;
-
-    @Column(name = "decided_at")
-    private Instant decidedAt;
-
-    @Column(name = "decision_note", length = 500)
-    private String decisionNote;
-
     protected Milestone() {
         // for JPA
     }
 
     public Milestone(Project project, ProjectStage stage, AppUser payee, String title, BigDecimal amount,
-                     Long proposedBy) {
+                     String terms, Long proposedBy) {
+        super(terms, proposedBy);
         this.project = project;
         this.stage = stage;
         this.payee = payee;
         this.title = title;
         this.amount = amount;
-        this.proposedBy = proposedBy;
     }
 
-    /** Changes the terms. Not once payment was requested; the result needs agreeing again. */
-    public void revise(ProjectStage stage, AppUser payee, String title, BigDecimal amount, Long userId) {
-        requireStatus(MilestoneStatus.PROPOSED, MilestoneStatus.AGREED, MilestoneStatus.DECLINED);
-        this.stage = stage;
-        this.payee = payee;
-        this.title = title;
-        this.amount = amount;
-        status = MilestoneStatus.PROPOSED;
-        proposedBy = userId;
-        agreedBy = null;
-        agreedAt = null;
-        clearDecision();
-    }
-
-    /** The other side agrees to the proposed terms. */
-    public void accept(Long userId) {
-        requireStatus(MilestoneStatus.PROPOSED);
-        status = MilestoneStatus.AGREED;
-        agreedBy = userId;
-        agreedAt = Instant.now();
-    }
-
-    /** The other side turns the proposal down, optionally saying why. */
-    public void decline(Long userId, String note) {
-        requireStatus(MilestoneStatus.PROPOSED);
-        decide(MilestoneStatus.DECLINED, userId, note);
+    /** The other side sends back changed terms as the next round. The payee can't change. */
+    public void counter(ProjectStage newStage, String newTitle, BigDecimal newAmount, String newTerms, Long userId) {
+        nextRound(newTerms, userId);
+        this.stage = newStage;
+        this.title = newTitle;
+        this.amount = newAmount;
     }
 
     /**
@@ -137,36 +100,51 @@ public class Milestone extends BaseEntity {
     /** Owner approves the request, or approves an agreed milestone directly. */
     public void approve(Long userId) {
         requireStatus(MilestoneStatus.AGREED, MilestoneStatus.REQUESTED);
-        decide(MilestoneStatus.APPROVED, userId, null);
+        status = MilestoneStatus.APPROVED;
+        decide(userId, null);
     }
 
     /** Owner rejects a payment request, optionally saying why. */
     public void reject(Long userId, String note) {
         requireStatus(MilestoneStatus.REQUESTED);
-        decide(MilestoneStatus.REJECTED, userId, note);
+        status = MilestoneStatus.REJECTED;
+        decide(userId, note);
     }
 
     /** Payments are allowed once both sides agreed. */
     public boolean isPayable() {
-        return status != MilestoneStatus.PROPOSED && status != MilestoneStatus.DECLINED;
+        return status != MilestoneStatus.PROPOSED && status != MilestoneStatus.DECLINED
+                && status != MilestoneStatus.WITHDRAWN;
     }
 
-    /** Whether the payee (rather than the owner side) made the current proposal. */
-    public boolean isProposedByPayee() {
-        return payee != null && payee.getId().equals(proposedBy);
+    @Override
+    public AppUser party() {
+        return payee;
     }
 
-    private void decide(MilestoneStatus result, Long userId, String note) {
-        status = result;
-        decidedBy = userId;
-        decidedAt = Instant.now();
-        decisionNote = note;
+    @Override
+    public boolean isAwaitingAnswer() {
+        return status == MilestoneStatus.PROPOSED;
     }
 
-    private void clearDecision() {
-        decidedBy = null;
-        decidedAt = null;
-        decisionNote = null;
+    @Override
+    protected void markAgreed() {
+        status = MilestoneStatus.AGREED;
+    }
+
+    @Override
+    protected void markDeclined() {
+        status = MilestoneStatus.DECLINED;
+    }
+
+    @Override
+    protected void markWithdrawn() {
+        status = MilestoneStatus.WITHDRAWN;
+    }
+
+    @Override
+    protected ErrorCode invalidState() {
+        return ErrorCode.INVALID_MILESTONE_STATE;
     }
 
     private void requireStatus(MilestoneStatus... allowed) {
@@ -202,35 +180,11 @@ public class Milestone extends BaseEntity {
         return status;
     }
 
-    public Long getProposedBy() {
-        return proposedBy;
-    }
-
-    public Long getAgreedBy() {
-        return agreedBy;
-    }
-
-    public Instant getAgreedAt() {
-        return agreedAt;
-    }
-
     public Long getRequestedBy() {
         return requestedBy;
     }
 
     public Instant getRequestedAt() {
         return requestedAt;
-    }
-
-    public Long getDecidedBy() {
-        return decidedBy;
-    }
-
-    public Instant getDecidedAt() {
-        return decidedAt;
-    }
-
-    public String getDecisionNote() {
-        return decisionNote;
     }
 }

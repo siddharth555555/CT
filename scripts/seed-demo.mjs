@@ -81,10 +81,29 @@ async function main() {
   await call(contractor, 'POST', `${P}/milestones/${advance.id}/request`)
   await call(owner, 'POST', `${P}/milestones/${advance.id}/approve`)
   await call(owner, 'POST', `${P}/payments`, { milestoneId: advance.id, amount: 280000, mode: 'BANK_TRANSFER', kind: 'FINAL', paidOn: daysAgo(56), reference: 'NEFT 4471' })
-  await call(contractor, 'POST', `${P}/milestones`, { title: 'Ground-floor slab', amount: 300000, payeeUserId: contractor.id, stageId: slab.id })
+  await call(contractor, 'POST', `${P}/milestones`, {
+    title: 'Ground-floor slab', amount: 300000, payeeUserId: contractor.id, stageId: slab.id,
+    terms: 'Casting of the ground-floor slab, including shuttering and steel binding.\nPaid once the engineer signs off and curing is over.',
+  })
   const design = await call(owner, 'POST', `${P}/milestones`, { title: 'Design fee', amount: 45000, payeeUserId: architect.id })
   await call(architect, 'POST', `${P}/milestones/${design.id}/accept`)
   await call(architect, 'POST', `${P}/milestones/${design.id}/request`)
+
+  // Agreement with the contractor, negotiated over four rounds; the contractor's last changes wait for the owner.
+  const civil = 'Civil work, labour and material for ground + 1 floor.\nSteel: Fe 550D. Cement: OPC 53.\nFinish in 8 months from site start.\nPenalty: Rs 5,000 per week of delay.'
+  const ag = await call(owner, 'POST', `${P}/agreements`, { partyUserId: contractor.id, title: 'Civil work', terms: civil, amount: 3800000 })
+  await call(contractor, 'POST', `${P}/agreements/${ag.id}/counter`, {
+    title: 'Civil work', amount: 4000000, note: 'Monsoon needs two more months; steel prices are up',
+    terms: civil.replace('8 months', '10 months').replace('Rs 5,000', 'Rs 2,000'),
+  })
+  await call(owner, 'POST', `${P}/agreements/${ag.id}/counter`, {
+    title: 'Civil work', amount: 3900000, note: '9 months is enough; penalty stays',
+    terms: civil.replace('8 months', '9 months'),
+  })
+  await call(contractor, 'POST', `${P}/agreements/${ag.id}/counter`, {
+    title: 'Civil work', amount: 3900000, note: 'Agree on 9 months if the penalty starts after a 2-week grace',
+    terms: civil.replace('8 months', '9 months').replace('Penalty: Rs 5,000 per week of delay.', 'Penalty: Rs 5,000 per week of delay, after a 2-week grace.'),
+  })
 
   // Order 1 (Ravi): cement and steel, partly delivered, one delivery not checked yet, part paid.
   let o = await call(owner, 'POST', `${P}/orders`, {
@@ -118,7 +137,7 @@ async function main() {
   const flat = await call(owner, 'POST', '/projects', { name: 'Flat 1204, DLF Park', projectType: 'RENOVATION', contractValue: 900000 })
   await call(owner, 'POST', `/projects/${flat.id}/members`, { phone: architect.phone, name: architect.name, role: 'ARCHITECT' })
 
-  console.log('Demo data loaded: 2 sites, 6 people, 2 suppliers, 3 orders, 3 payment terms, 5 payments.')
+  console.log('Demo data loaded: 2 sites, 6 people, 2 suppliers, 3 orders, 1 agreement (round 4), 3 payment terms, 5 payments.')
 }
 
 main().catch((e) => {

@@ -4,6 +4,9 @@ import com.ct.common.ApiException;
 import com.ct.common.Codes;
 import com.ct.common.Dates;
 import com.ct.common.ErrorCode;
+import com.ct.common.ListParams;
+import com.ct.common.PageResponse;
+import com.ct.common.Specs;
 import com.ct.common.Text;
 import com.ct.config.ConfigService;
 import com.ct.milestone.Milestone;
@@ -15,11 +18,19 @@ import com.ct.payment.dto.PaymentResponse;
 import com.ct.payment.dto.RecordPaymentRequest;
 import com.ct.project.Project;
 import com.ct.project.ProjectRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import org.springframework.data.domain.Page;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,14 +48,16 @@ public class PaymentService {
     private final PurchaseOrderRepository orders;
     private final MilestoneRepository milestones;
     private final ConfigService configService;
+    private final EntityManager entityManager;
 
     public PaymentService(PaymentRepository payments, ProjectRepository projects, PurchaseOrderRepository orders,
-                          MilestoneRepository milestones, ConfigService configService) {
+                          MilestoneRepository milestones, ConfigService configService, EntityManager entityManager) {
         this.payments = payments;
         this.projects = projects;
         this.orders = orders;
         this.milestones = milestones;
         this.configService = configService;
+        this.entityManager = entityManager;
     }
 
     /**
@@ -87,17 +100,56 @@ public class PaymentService {
         return PaymentResponse.from(payment);
     }
 
-    /** Whether anything was paid against a milestone (then its terms can't change). */
+    /**
+     * Filtered page of the ledger, newest payment date first by default, with the total of every
+     * matching payment. Search matches reference, note and the order number; the date range is on the
+     * payment date.
+     */
     @Transactional(readOnly = true)
-    public boolean hasMilestonePayments(Long milestoneId) {
-        return payments.existsByMilestoneId(milestoneId);
+    public PageResponse<PaymentResponse> list(Long projectId, ListParams params, String mode, List<PaymentKind> kinds,
+                                              Long orderId, Long milestoneId) {
+        String text = params.text();
+        String modeCode = mode == null ? null : Codes.require(mode, configService.paymentModes(),
+                ErrorCode.INVALID_PAYMENT_MODE);
+        Specification<Payment> spec = (root, query, cb) -> {
+            List<Predicate> where = new ArrayList<>();
+            where.add(cb.equal(root.get("project").get("id"), projectId));
+            if (text != null) {
+                List<Predicate> any = new ArrayList<>(List.of(Specs.contains(cb, root.get("reference"), text),
+                        Specs.contains(cb, root.get("note"), text)));
+                Long id = Specs.asId(text);
+                if (id != null) {
+                    any.add(cb.equal(root.get("order").get("id"), id));
+                }
+                where.add(cb.or(any.toArray(Predicate[]::new)));
+            }
+            if (modeCode != null) {
+                where.add(cb.equal(root.get("mode"), modeCode));
+            }
+            if (kinds != null && !kinds.isEmpty()) {
+                where.add(root.get("kind").in(kinds));
+            }
+            if (orderId != null) {
+                where.add(cb.equal(root.get("order").get("id"), orderId));
+            }
+            if (milestoneId != null) {
+                where.add(cb.equal(root.get("milestone").get("id"), milestoneId));
+            }
+            Specs.dateRange(cb, root.get("paidOn"), params, where);
+            return cb.and(where.toArray(Predicate[]::new));
+        };
+        Page<Payment> page = payments.findAll(spec, params.pageable("paidOn", "id"));
+        return PageResponse.of(page, page.getContent().stream().map(PaymentResponse::from).toList(), total(spec));
     }
 
-    /** All payments of a project, newest first. */
-    @Transactional(readOnly = true)
-    public List<PaymentResponse> list(Long projectId) {
-        return payments.findByProjectIdOrderByPaidOnDescIdDesc(projectId).stream()
-                .map(PaymentResponse::from).toList();
+    /** Sum of amount over every payment the filter matches (one query, not just one page). */
+    private BigDecimal total(Specification<Payment> spec) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<BigDecimal> query = cb.createQuery(BigDecimal.class);
+        Root<Payment> root = query.from(Payment.class);
+        query.select(cb.sum(root.<BigDecimal>get("amount"))).where(spec.toPredicate(root, query, cb));
+        BigDecimal sum = entityManager.createQuery(query).getSingleResult();
+        return sum == null ? BigDecimal.ZERO : sum;
     }
 
     /** Payments against one order, oldest first. */

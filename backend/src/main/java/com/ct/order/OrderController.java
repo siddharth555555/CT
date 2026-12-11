@@ -1,5 +1,7 @@
 package com.ct.order;
 
+import com.ct.common.ListParams;
+import com.ct.common.PageResponse;
 import com.ct.order.dto.BillRequest;
 import com.ct.order.dto.CreateOrderRequest;
 import com.ct.order.dto.DeliveryRequest;
@@ -10,11 +12,13 @@ import jakarta.validation.constraints.Positive;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -42,10 +46,19 @@ public class OrderController {
         return orderService.place(projectId, request);
     }
 
+    /**
+     * Filtered, paged, newest first. {@code status} takes several values (comma-separated);
+     * {@code unchecked=true} keeps orders with a delivery waiting for the site's check; the date range
+     * is on when the order was placed.
+     */
     @GetMapping("/orders")
     @PreAuthorize("@access.can(#projectId, 'VIEW_ORDERS')")
-    public List<OrderResponse> list(@PathVariable @Positive Long projectId) {
-        return orderService.list(projectId);
+    public PageResponse<OrderResponse> list(@PathVariable @Positive Long projectId,
+                                            @Valid @ModelAttribute ListParams params,
+                                            @RequestParam(required = false) List<OrderStatus> status,
+                                            @RequestParam(required = false) @Positive Long supplierId,
+                                            @RequestParam(defaultValue = "false") boolean unchecked) {
+        return orderService.list(projectId, params, status, supplierId, unchecked);
     }
 
     @GetMapping("/orders/{orderId}")

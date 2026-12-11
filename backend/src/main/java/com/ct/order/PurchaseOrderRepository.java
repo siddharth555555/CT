@@ -4,21 +4,19 @@ import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-/** Lists load supplier and lines in the same query. */
-public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long> {
+/** Filtered lists page on orders alone, then load supplier and lines for that page in one query. */
+public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long>,
+        JpaSpecificationExecutor<PurchaseOrder> {
 
-    /** All orders of a project, newest first. */
+    /** Orders by id with supplier and lines, for the rows of a page (paging itself can't fetch lines). */
     @EntityGraph(attributePaths = {"supplier", "lines"})
-    List<PurchaseOrder> findByProjectIdOrderByIdDesc(Long projectId);
-
-    /** One supplier's orders on a project, newest first. */
-    @EntityGraph(attributePaths = {"supplier", "lines"})
-    List<PurchaseOrder> findByProjectIdAndSupplierUserIdOrderByIdDesc(Long projectId, Long userId);
+    List<PurchaseOrder> findByIdIn(Collection<Long> ids);
 
     @EntityGraph(attributePaths = {"supplier", "lines"})
     Optional<PurchaseOrder> findByIdAndProjectId(Long id, Long projectId);

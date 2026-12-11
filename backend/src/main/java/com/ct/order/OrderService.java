@@ -4,6 +4,9 @@ import com.ct.common.ApiException;
 import com.ct.common.Codes;
 import com.ct.common.Dates;
 import com.ct.common.ErrorCode;
+import com.ct.common.ListParams;
+import com.ct.common.PageResponse;
+import com.ct.common.Specs;
 import com.ct.common.Text;
 import com.ct.config.ConfigService;
 import com.ct.order.dto.BillRequest;
@@ -21,12 +24,18 @@ import com.ct.rbac.Role;
 import com.ct.security.CurrentUser;
 import com.ct.supplier.ProjectSupplier;
 import com.ct.supplier.ProjectSupplierRepository;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
+import org.springframework.data.domain.Page;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -88,18 +97,64 @@ public class OrderService {
         return detail(projectId, order);
     }
 
-    /** Newest first. A supplier gets only their own orders. */
+    /**
+     * Filtered page, newest first by default. A supplier gets only their own orders. Search matches the
+     * order number, supplier name and line items; the date range is on when the order was placed;
+     * {@code unchecked} keeps orders with a delivery the site hasn't checked yet.
+     */
     @Transactional(readOnly = true)
-    public List<OrderResponse> list(Long projectId) {
-        List<PurchaseOrder> found = isSupplier(projectId)
-                ? orders.findByProjectIdAndSupplierUserIdOrderByIdDesc(projectId, CurrentUser.id())
-                : orders.findByProjectIdOrderByIdDesc(projectId);
+    public PageResponse<OrderResponse> list(Long projectId, ListParams params, List<OrderStatus> statuses,
+                                            Long supplierId, boolean unchecked) {
+        String text = params.text();
+        Long ownUser = isSupplier(projectId) ? CurrentUser.id() : null;
+        Specification<PurchaseOrder> spec = (root, query, cb) -> {
+            List<Predicate> where = new ArrayList<>();
+            where.add(cb.equal(root.get("project").get("id"), projectId));
+            if (ownUser != null) {
+                where.add(cb.equal(root.get("supplier").get("user").get("id"), ownUser));
+            }
+            if (text != null) {
+                Subquery<Long> item = query.subquery(Long.class);
+                Root<OrderLine> line = item.from(OrderLine.class);
+                item.select(line.get("id")).where(cb.equal(line.get("order"), root),
+                        Specs.contains(cb, line.get("item"), text));
+                List<Predicate> any = new ArrayList<>(List.of(
+                        Specs.contains(cb, root.get("supplier").get("name"), text), cb.exists(item)));
+                Long id = Specs.asId(text);
+                if (id != null) {
+                    any.add(cb.equal(root.get("id"), id));
+                }
+                where.add(cb.or(any.toArray(Predicate[]::new)));
+            }
+            if (statuses != null && !statuses.isEmpty()) {
+                where.add(root.get("status").in(statuses));
+            }
+            if (supplierId != null) {
+                where.add(cb.equal(root.get("supplier").get("id"), supplierId));
+            }
+            if (unchecked) {
+                Subquery<Long> recorded = query.subquery(Long.class);
+                Root<OrderLine> line = recorded.from(OrderLine.class);
+                recorded.select(line.get("id")).where(cb.equal(line.get("order"), root),
+                        cb.equal(line.get("deliveryStatus"), DeliveryStatus.RECORDED));
+                where.add(cb.exists(recorded));
+            }
+            Specs.instantRange(cb, root.get("createdAt"), params, where);
+            return cb.and(where.toArray(Predicate[]::new));
+        };
+        Page<PurchaseOrder> page = orders.findAll(spec, params.pageable("createdAt", "id"));
+
+        Map<Long, PurchaseOrder> loaded = new HashMap<>();
+        orders.findByIdIn(page.getContent().stream().map(PurchaseOrder::getId).toList())
+                .forEach(o -> loaded.put(o.getId(), o));
         boolean seesAllMoney = access.has(projectId, Permission.VIEW_PAYMENTS);
         Map<Long, BigDecimal> paid = paymentService.paidByOrder(projectId);
-        return found.stream()
+        List<OrderResponse> items = page.getContent().stream()
+                .map(o -> loaded.get(o.getId()))
                 .map(o -> OrderResponse.from(o, seesAllMoney || isOwn(o)
                         ? paymentService.forOrder(o, paid.getOrDefault(o.getId(), BigDecimal.ZERO)) : null, null))
                 .toList();
+        return PageResponse.of(page, items, null);
     }
 
     /** One order with its lines, and its payments if the caller may see them. */

@@ -9,7 +9,8 @@ export type ProjectType = 'NEW_BUILD' | 'RENOVATION'
 export type ProjectStatus = 'PLANNING' | 'ACTIVE' | 'ON_HOLD' | 'COMPLETED'
 export type StagePhase = 'PLANNING' | 'STRUCTURE' | 'FINISHING' | 'HANDOVER'
 export type StageStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'DONE'
-export type MilestoneStatus = 'PROPOSED' | 'AGREED' | 'DECLINED' | 'REQUESTED' | 'APPROVED' | 'REJECTED'
+export type MilestoneStatus = 'PROPOSED' | 'AGREED' | 'DECLINED' | 'WITHDRAWN' | 'REQUESTED' | 'APPROVED' | 'REJECTED'
+export type AgreementStatus = 'PROPOSED' | 'AGREED' | 'DECLINED' | 'WITHDRAWN'
 export type OrderStatus = 'PLACED' | 'ACCEPTED' | 'PARTLY_DELIVERED' | 'DELIVERED' | 'REJECTED' | 'CANCELLED'
 export type DeliveryStatus = 'PENDING' | 'RECORDED' | 'CONFIRMED' | 'DISPUTED'
 export type PaymentKind = 'ADVANCE' | 'PART' | 'FINAL'
@@ -33,12 +34,30 @@ export interface Stage {
   signedOffBy: number | null; signedOffAt: string | null
 }
 export interface Money { total: number | null; paid: number; balance: number | null; status: PaymentStatus }
-export interface Milestone {
-  id: number; title: string; amount: number; payeeUserId: number | null; payeeName: string | null
-  stageId: number | null; stageCode: string | null; stageFloor: number | null; status: MilestoneStatus
-  proposedBy: number; agreedBy: number | null; requestedBy: number | null; decidedBy: number | null
-  decisionNote: string | null; money: Money | null
+/** Shared by milestones and agreements: negotiated in rounds until the other side accepts. */
+export interface Negotiated {
+  id: number; title: string; amount: number | null; terms: string | null; roundNo: number
+  proposedBy: number | null; agreedBy: number | null; agreedAt: string | null
+  decidedBy: number | null; decidedAt: string | null; decisionNote: string | null; createdAt: string
 }
+export interface Milestone extends Negotiated {
+  amount: number; payeeUserId: number; payeeName: string | null
+  stageId: number | null; stageCode: string | null; stageFloor: number | null; status: MilestoneStatus
+  requestedBy: number | null; money: Money | null
+}
+export interface Agreement extends Negotiated {
+  partyUserId: number; partyName: string | null; status: AgreementStatus; updatedAt: string
+}
+export interface TermsRound {
+  id: number; roundNo: number; proposedBy: number | null; title: string; amount: number | null
+  stageId: number | null; stageCode: string | null; stageFloor: number | null; terms: string | null
+  note: string | null; sentAt: string
+}
+/** One page of a filtered list; sum is the total amount over all matches (money lists only). */
+export interface Page<T> { items: T[]; total: number; page: number; size: number; sum: number | null }
+
+/** Query for a list endpoint: search, date range (yyyy-mm-dd), order, paging and per-list filters. */
+export type ListQuery = Record<string, string | number | boolean | undefined>
 export interface Payment {
   id: number; orderId: number | null; milestoneId: number | null; amount: number; paidOn: string
   mode: string; kind: PaymentKind; reference: string | null; note: string | null; recordedBy: number; recordedAt: string
@@ -126,6 +145,20 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 const p = (projectId: number) => `/projects/${projectId}`
 
+/** "?q=x&status=A,B" from a query, skipping empty values. */
+function qs(query: ListQuery = {}): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '' && value !== false) params.set(key, String(value))
+  }
+  const text = params.toString()
+  return text ? `?${text}` : ''
+}
+
+export type TermsAction = 'accept' | 'decline' | 'withdraw'
+export interface MilestoneBody { title: string; amount: number; payeeUserId: number; stageId?: number; terms?: string; note?: string }
+export interface AgreementBody { partyUserId?: number; title: string; terms: string; amount?: number; note?: string }
+
 /** Every backend endpoint the app uses, grouped by feature. */
 export const api = {
   login: (phone: string, otp: string, name?: string) =>
@@ -150,13 +183,26 @@ export const api = {
     request<Stage>('PUT', `${p(id)}/stages/${stageId}`, { status }),
   signOff: (id: number, stageId: number) => request<Stage>('POST', `${p(id)}/stages/${stageId}/sign-off`),
 
-  milestones: (id: number) => request<Milestone[]>('GET', `${p(id)}/milestones`),
-  proposeMilestone: (id: number, body: { title: string; amount: number; payeeUserId: number; stageId?: number }) =>
-    request<Milestone>('POST', `${p(id)}/milestones`, body),
-  milestoneAction: (id: number, milestoneId: number, action: 'accept' | 'decline' | 'request' | 'approve' | 'reject') =>
-    request<Milestone>('POST', `${p(id)}/milestones/${milestoneId}/${action}`),
+  milestones: (id: number, query?: ListQuery) => request<Page<Milestone>>('GET', `${p(id)}/milestones${qs(query)}`),
+  milestone: (id: number, milestoneId: number) => request<Milestone>('GET', `${p(id)}/milestones/${milestoneId}`),
+  proposeMilestone: (id: number, body: MilestoneBody) => request<Milestone>('POST', `${p(id)}/milestones`, body),
+  counterMilestone: (id: number, milestoneId: number, body: MilestoneBody) =>
+    request<Milestone>('POST', `${p(id)}/milestones/${milestoneId}/counter`, body),
+  /** accept / decline / withdraw (terms), request (payee asks), approve / reject (owner). */
+  milestoneAction: (id: number, milestoneId: number, action: TermsAction | 'request' | 'approve' | 'reject', note?: string) =>
+    request<Milestone>('POST', `${p(id)}/milestones/${milestoneId}/${action}`, note ? { note } : undefined),
+  milestoneRounds: (id: number, milestoneId: number) => request<TermsRound[]>('GET', `${p(id)}/milestones/${milestoneId}/rounds`),
 
-  orders: (id: number) => request<Order[]>('GET', `${p(id)}/orders`),
+  agreements: (id: number, query?: ListQuery) => request<Page<Agreement>>('GET', `${p(id)}/agreements${qs(query)}`),
+  agreement: (id: number, agreementId: number) => request<Agreement>('GET', `${p(id)}/agreements/${agreementId}`),
+  proposeAgreement: (id: number, body: AgreementBody) => request<Agreement>('POST', `${p(id)}/agreements`, body),
+  counterAgreement: (id: number, agreementId: number, body: AgreementBody) =>
+    request<Agreement>('POST', `${p(id)}/agreements/${agreementId}/counter`, body),
+  agreementAction: (id: number, agreementId: number, action: TermsAction, note?: string) =>
+    request<Agreement>('POST', `${p(id)}/agreements/${agreementId}/${action}`, note ? { note } : undefined),
+  agreementRounds: (id: number, agreementId: number) => request<TermsRound[]>('GET', `${p(id)}/agreements/${agreementId}/rounds`),
+
+  orders: (id: number, query?: ListQuery) => request<Page<Order>>('GET', `${p(id)}/orders${qs(query)}`),
   order: (id: number, orderId: number) => request<Order>('GET', `${p(id)}/orders/${orderId}`),
   placeOrder: (id: number, body: { supplierId: number; notes?: string; lines: { item: string; unit: string; quantity: number; rate?: number }[] }) =>
     request<Order>('POST', `${p(id)}/orders`, body),
@@ -168,7 +214,7 @@ export const api = {
     request<Order>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/${ok ? 'confirm' : 'dispute'}`),
   stock: (id: number) => request<Stock[]>('GET', `${p(id)}/stock`),
 
-  payments: (id: number) => request<Payment[]>('GET', `${p(id)}/payments`),
+  payments: (id: number, query?: ListQuery) => request<Page<Payment>>('GET', `${p(id)}/payments${qs(query)}`),
   recordPayment: (id: number, body: { orderId?: number; milestoneId?: number; amount: number; mode: string; kind: PaymentKind; paidOn?: string; reference?: string }) =>
     request<Payment>('POST', `${p(id)}/payments`, body),
 }
