@@ -22,7 +22,7 @@ mvn verify                                             # build and test (uses in
 ```
 
 Environment variables: `APP_JWT_SECRET` (required, 32+ chars), `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE` (default 5),
-`PORT` (default 8080), `APP_CORS_ORIGINS` (browser origins allowed to call the API, comma-separated, `*` wildcard
+`DB_POOL_MIN_IDLE` (default 0), `DB_POOL_IDLE_TIMEOUT_MS` (default 60000), `PORT` (default 8080), `APP_CORS_ORIGINS` (browser origins allowed to call the API, comma-separated, `*` wildcard
 allowed; empty = same origin only, as in local dev behind the Vite proxy).
 
 **Attachment storage** (photos and PDFs). Default `APP_STORAGE_TYPE=local`: files go to `APP_STORAGE_DIR`
@@ -323,7 +323,11 @@ Both deploy from `main` on every push.
 - **Backend (Railway service, root `backend/`)** builds `backend/Dockerfile` (Maven build, then a Java 21 JRE image
   running as a non-root user). Railway sets `PORT`; the health check is `GET /health`. Flyway migrates the database on
   startup.
-- **Postgres (Railway database).** The backend reads it through reference variables:
+- **Sleeping when idle (Railway serverless).** Required on Railway's Free plan, on for both the backend and Postgres.
+  A service sleeps after 5 minutes with no outbound traffic; the next request wakes it (the first one takes about
+  20-30 s while the JVM starts and wakes the database). The pool keeps no idle DB connections
+  (`DB_POOL_MIN_IDLE=0`, `DB_POOL_IDLE_TIMEOUT_MS=60000`) so open connections don't keep both awake.
+- **Postgres (Railway database, Postgres 18 template).** The backend reads it through reference variables:
   `DB_URL=jdbc:postgresql://${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}`,
   `DB_USER=${{Postgres.PGUSER}}`, `DB_PASSWORD=${{Postgres.PGPASSWORD}}`.
 - **Files (Railway bucket).** `APP_STORAGE_TYPE=s3`, bucket name, endpoint and keys come from the bucket's reference
