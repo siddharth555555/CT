@@ -43,6 +43,8 @@ export interface Project {
   id: number; name: string; myRole: Role; siteLead: boolean; projectType: ProjectType; contractType: ContractType | null
   budget: number | null; contractValue: number | null; floors: number | null; status: ProjectStatus
   startDate: string | null; targetEndDate: string | null; attributes: Record<string, string>; createdAt: string
+  /** What the stage plan was set up from: "Standard", a template's name, "Copy of <site>", "Empty"; null on older sites. */
+  planName: string | null
 }
 /** `joined` is false until they log in once: the owner still needs to send the invite. */
 export interface Member { memberId: number; userId: number; phone: string; name: string | null; role: Role; addedAt: string; joined: boolean }
@@ -250,6 +252,10 @@ export type CodePurpose = 'LOGIN' | 'SIGNUP'
 export interface OtpSent { codeLength: number; resendInSeconds: number; expiresInMinutes: number }
 export type TermsAction = 'accept' | 'decline' | 'withdraw'
 export interface DeliveryBody { quantity: number; deliveredOn?: string; latitude?: number; longitude?: number; billNo?: string; billDate?: string; billAmount?: number }
+/** Where a new site's stage plan comes from. */
+export type PlanSource = 'STANDARD' | 'TEMPLATE' | 'SITE' | 'EMPTY'
+/** One of the logged-in person's saved stage plans. */
+export interface StageTemplate { name: string; projectType: ProjectType; stages: number }
 /** A stage to add (floor and afterStageId used on add only) or a stage's new details. */
 export interface StageBody { name: string; role: Role; signoffRole?: Role; waitDays: number; floor?: number; afterStageId?: number }
 export interface MilestoneBody { title: string; amount: number; payeeUserId: number; stageId?: number; terms?: string; note?: string }
@@ -274,6 +280,7 @@ export const api = {
   createProject: (body: {
     name: string; projectType: ProjectType; floors?: number; contractValue?: number; contractType?: ContractType
     myRole?: 'OWNER' | 'CONTRACTOR'; ownerPhone?: string; ownerName?: string
+    planSource?: PlanSource; planTemplate?: string; planFromProjectId?: number
   }) =>
     request<Project>('POST', '/projects', body),
   startProject: (id: number) => request<Project>('POST', `${p(id)}/start`),
@@ -296,6 +303,12 @@ export const api = {
   removeStage: (id: number, stageId: number) => request<Stage>('DELETE', `${p(id)}/stages/${stageId}`),
   restoreStage: (id: number, stageId: number) => request<Stage>('POST', `${p(id)}/stages/${stageId}/restore`),
   moveStage: (id: number, stageId: number, way: 'up' | 'down') => request<Stage>('POST', `${p(id)}/stages/${stageId}/move-${way}`),
+  /** Saves this site's plan as one of the caller's own templates. */
+  saveTemplate: (id: number, name: string) => request<StageTemplate>('POST', `${p(id)}/stages/save-as-template`, { name }),
+  myTemplates: () => request<StageTemplate[]>('GET', '/me/stage-templates'),
+  renameTemplate: (name: string, newName: string) =>
+    request<StageTemplate>('PUT', `/me/stage-templates/${encodeURIComponent(name)}`, { name: newName }),
+  deleteTemplate: (name: string) => request<void>('DELETE', `/me/stage-templates/${encodeURIComponent(name)}`),
 
   milestones: (id: number, query?: ListQuery) => request<Page<Milestone>>('GET', `${p(id)}/milestones${qs(query)}`),
   milestone: (id: number, milestoneId: number) => request<Milestone>('GET', `${p(id)}/milestones/${milestoneId}`),

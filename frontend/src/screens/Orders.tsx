@@ -8,7 +8,7 @@ import { go, useAction, useLoad, usePaged } from '../hooks'
 import { FilterBar, MoreButton } from '../filters'
 import { filterKey, listQuery, type FilterSpec } from '../listing'
 import { itemName, orderStatusName, unitName, units, qty, rupees } from '../format'
-import { ErrorText, Loading, Page, ProjectTabs, StockBars } from '../ui'
+import { ErrorText, Legend, Loading, Page, ProjectTabs, StockBars } from '../ui'
 import { canRecordDelivery, perDayUse, trucksToCheck } from '../rules'
 import { TruckButton } from '../truck'
 import { Select } from '../shell'
@@ -55,6 +55,8 @@ export default function Orders({ projectId, role, query, completed }: {
           <FilterBar spec={spec} query={query} noun="orders" total={list.total} loading={list.loading} />
           <ErrorText error={list.error} />
           {orders.length === 0 ? (list.loading ? null : <p className="muted">No orders match.</p>) : (
+            <>
+            <Legend items={[['amber', 'Truck to check'], ['good', 'Delivered'], ['empty', 'Waiting or under way']]} />
             <ul className="list">
               {orders.map((o) => {
                 const unchecked = trucksToCheck(o).length > 0
@@ -73,6 +75,7 @@ export default function Orders({ projectId, role, query, completed }: {
                 )
               })}
             </ul>
+            </>
           )}
           <MoreButton shown={orders.length} total={list.total} loading={list.loading} onMore={list.loadMore} />
         </section>

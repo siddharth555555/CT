@@ -1,7 +1,7 @@
 /** "Your sites": a card per site with its status, and "New site", which opens a sheet: contractor or owner first. */
 import { useState, type FormEvent } from 'react'
-import { api, type ContractType, type ProjectSummary, type ProjectType } from '../api'
-import { go, useAction } from '../hooks'
+import { api, type ContractType, type PlanSource, type ProjectSummary, type ProjectType } from '../api'
+import { go, useAction, useLoad } from '../hooks'
 import { roleName } from '../format'
 import { ErrorText, Page } from '../ui'
 import { Icon, Sheet, Select } from '../shell'
@@ -36,13 +36,20 @@ export default function Sites({ projects, onCreated }: { projects: ProjectSummar
       </div>
       {supplies && <p><a href="#/supplier">Orders you supply</a></p>}
       <Sheet open={open} title="Set up a new site" onClose={() => setOpen(false)}>
-        <NewSite onCreated={() => { setOpen(false); onCreated() }} />
+        <NewSite sites={sites} onCreated={() => { setOpen(false); onCreated() }} />
       </Sheet>
     </Page>
   )
 }
 
-function NewSite({ onCreated }: { onCreated: () => void }) {
+const planHint: Record<PlanSource, string> = {
+  STANDARD: 'All the usual stages, from soil test to handover.',
+  TEMPLATE: 'A plan you saved from one of your sites.',
+  SITE: 'The same stages as another site: your own stages, removed stages and order come along.',
+  EMPTY: 'Only handover. Add the stages you need on the Stages tab.',
+}
+
+function NewSite({ sites, onCreated }: { sites: ProjectSummary[]; onCreated: () => void }) {
   const [name, setName] = useState('')
   const [type, setType] = useState<ProjectType>('NEW_BUILD')
   const [floors, setFloors] = useState('2')
@@ -51,6 +58,11 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
   const [as, setAs] = useState<'OWNER' | 'CONTRACTOR'>('OWNER')
   const [ownerPhone, setOwnerPhone] = useState('')
   const [ownerName, setOwnerName] = useState('')
+  const [plan, setPlan] = useState<PlanSource>('STANDARD')
+  const [template, setTemplate] = useState('')
+  const [fromSite, setFromSite] = useState('')
+  const templates = useLoad(() => api.myTemplates(), 'templates')
+  const mine = templates.data ?? []
   const action = useAction()
 
   const submit = (e: FormEvent) => {
@@ -61,6 +73,9 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
         floors: type === 'NEW_BUILD' ? Number(floors) : undefined,
         contractValue: contract ? Number(contract) : undefined, contractType, myRole: as,
         ...(as === 'CONTRACTOR' && ownerPhone.trim() ? { ownerPhone: ownerPhone.trim(), ownerName: ownerName.trim() || undefined } : {}),
+        planSource: plan,
+        planTemplate: plan === 'TEMPLATE' ? template || mine[0]?.name : undefined,
+        planFromProjectId: plan === 'SITE' ? Number(fromSite || sites[0]?.id) : undefined,
       })
       onCreated()
       go(`/p/${p.id}`)
@@ -106,6 +121,28 @@ function NewSite({ onCreated }: { onCreated: () => void }) {
         <label>Contract value (₹)<span className="hint">Optional</span>
           <input type="number" min={0} inputMode="numeric" value={contract} onChange={(e) => setContract(e.target.value)} />
         </label>
+        <label>Stages<span className="hint">{planHint[plan]}</span>
+          <Select value={plan} onChange={(v) => setPlan(v as PlanSource)}>
+            <option value="STANDARD">Standard plan</option>
+            {mine.length > 0 && <option value="TEMPLATE">One of my templates</option>}
+            {sites.length > 0 && <option value="SITE">Copy another site</option>}
+            <option value="EMPTY">Start empty</option>
+          </Select>
+        </label>
+        {plan === 'TEMPLATE' && (
+          <label>Template
+            <Select value={template || mine[0]?.name || ''} onChange={setTemplate}>
+              {mine.map((t) => <option key={t.name} value={t.name}>{t.name} ({t.stages} stages)</option>)}
+            </Select>
+          </label>
+        )}
+        {plan === 'SITE' && (
+          <label>Copy stages from
+            <Select value={fromSite || String(sites[0]?.id ?? '')} onChange={setFromSite}>
+              {sites.map((p) => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
+            </Select>
+          </label>
+        )}
         <button className="btn" type="submit" disabled={action.busy}>{as === 'CONTRACTOR' && ownerPhone.trim() ? 'Create site and invite' : 'Create site'}</button>
         <ErrorText error={action.error} />
       </form>

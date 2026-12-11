@@ -124,6 +124,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **One app for phone and desktop.** Same screens; CSS widens the layout at 900 px (bottom tabs on a phone, navy sidebar on a laptop). Keyboard focus visible, text contrast WCAG AA.
 - **One look.** Colours come from the CSS variables in `index.css` (navy, amber, slate, status tints); amber is a fill, never text. Use the shared pieces (`card`, `pill`, `bar`, `Select`, `Sheet`, `Icon`) instead of one-off styles.
 - **No raw `<select>`.** Every dropdown is `Select` (`shell.tsx`): its choices open in the app's sheet, because a phone's native picker ignores the theme (it shows black in dark mode). **(owner rule)**
+- **Colour needs a key.** Wherever colour carries meaning (status pills, bars, the building drawing, timelines), show a `Legend` (`ui.tsx`) next to it, so nobody has to guess what green or amber means. **(owner rule)**
 - **List filters live in the URL.** Use the shared `FilterBar` (search, chips, dropdowns, date presets, sort) and `usePaged`; screens don't keep their own filter state.
 - **Lint and build clean.** `npm run lint` with no warnings and `npm run build` pass before pushing.
 
