@@ -52,6 +52,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **Permissions in code, mapping in config.** Code checks a `Permission`; which `Role` has it lives in `app_config`.
 - **Suppliers are not members.** Only the `SUPPLIER` role applies to them, and it has no `VIEW_PROJECT`.
 - **Files only through the API.** Uploaded files are never on a public URL; the bucket stays private and every download checks project access. Check a file's type from its bytes, never its name or the browser's content type.
+- **Private rows stay hidden everywhere.** A row only its creator may see (an `ONLY_ME` vault document) is "not found" for everyone else, is left out of every list, and its audit detail names no content (e.g. "private document"), because the owner reads the history.
 
 ## 6. Error handling
 
@@ -80,7 +81,8 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
   - Add a DTO only when the API shape differs from what exists. Reuse existing ones (e.g. `ProjectResponse`).
   - No mapper frameworks, no interfaces with a single implementation, no empty layers.
 - **No code duplication.** **(owner rule)**
-  - Shared helpers go in `common` (`PhoneNumbers`, `Text`, `Codes`, `Dates`). Shared test helpers go in `ApiTestSupport`.
+  - Shared helpers go in `common` (`PhoneNumbers`, `Text`, `Codes`, `Dates`). Shared test helpers go in `ApiTestSupport` (logins, uploads/downloads, `config`/`setConfig`).
+  - "By whom" on a list page: load the page's users in one query with `AppUserRepository.byIds` and show `AppUser.displayName()`.
   - Before adding a private helper, check that it doesn't already exist elsewhere.
 - **Entities protect their state.** Expose intent methods (`remove()`, `reactivate()`, `mergeItems()`, `nameIfMissing()`), not bare setters.
 - **Lists that grow are filtered and paged on the server.** Take `ListParams` (`q`, `from`, `to`, `sort`, `page`, `size`) plus the list's own filters, build one `Specification` with the `Specs` helpers, and return `PageResponse`. Page on the root entity only; load child collections for that page in a second query (no collection fetch with paging). Short fixed lists (the stage plan) can be filtered in the browser.

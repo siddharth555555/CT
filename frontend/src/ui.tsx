@@ -35,9 +35,9 @@ export function ErrorText({ error }: { error?: string }) {
   return error ? <p className="error" role="alert">{error}</p> : null
 }
 
-export type Tab = 'overview' | 'log' | 'stages' | 'orders' | 'money' | 'history'
+export type Tab = 'overview' | 'log' | 'stages' | 'orders' | 'money' | 'docs' | 'history'
 
-/** The project's sections. History (F05) is the owner's only (VIEW_HISTORY in the backend config). */
+/** The project's sections. Docs is the site's document vault. History (F05) is the owner's only (VIEW_HISTORY in the backend config). */
 export function ProjectTabs({ projectId, role, current }: { projectId: number; role: Role; current: Tab }) {
   const tabs: [Tab, string, string][] = [
     ['overview', 'Overview', `#/p/${projectId}`],
@@ -45,6 +45,7 @@ export function ProjectTabs({ projectId, role, current }: { projectId: number; r
     ['stages', 'Stages', `#/p/${projectId}/stages`],
     ['orders', 'Orders', `#/p/${projectId}/orders`],
     ['money', 'Money', `#/p/${projectId}/money`],
+    ['docs', 'Docs', `#/p/${projectId}/docs`],
     ...(role === 'OWNER' ? [['history', 'History', `#/p/${projectId}/history`] as [Tab, string, string]] : []),
   ]
   return (

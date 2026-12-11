@@ -142,3 +142,18 @@ export function unitName(code: string): string {
 export function itemName(code: string): string {
   return code.charAt(0) + code.slice(1).toLowerCase().replaceAll('_', ' ')
 }
+
+/** Vault categories (config `document.categories`) with their names, in the order the app offers them. */
+export const documentCategories: [string, string][] = [
+  ['DRAWING', 'Drawing'], ['STRUCTURAL', 'Structural'], ['APPROVAL', 'Approval'], ['AGREEMENT', 'Agreement'],
+  ['REPORT', 'Report'], ['BILL', 'Bill'], ['WARRANTY', 'Warranty'], ['PHOTO', 'Photo'], ['OTHER', 'Other'],
+]
+
+export function categoryName(code: string): string {
+  return documentCategories.find(([c]) => c === code)?.[1] ?? itemName(code)
+}
+
+/** 820 KB, 4.2 MB. */
+export function fileSize(bytes: number): string {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}

@@ -93,7 +93,11 @@ curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 | `POST .../stages/{stageId}/attachments` | `UPDATE_STAGE` or `SIGN_OFF`, and the caller must be OWNER, the stage's role or its sign-off role |
 | `POST .../milestones/{id}/attachments` | `REQUEST_MILESTONE`, payee only (proof for the payment request) |
 | `GET /projects/{id}/attachments/{aid}/file` | Whoever can see the item: `VIEW_ORDERS` (own orders for a supplier) or `VIEW_PROJECT` |
-| `DELETE /projects/{id}/attachments/{aid}` | The uploader only, while the item is open |
+| `DELETE /projects/{id}/attachments/{aid}` | The uploader only, while the item is open (vault documents never lock) |
+| `POST /projects/{id}/documents` | `UPLOAD_DOCUMENTS` (OWNER, CONTRACTOR, ARCHITECT, ENGINEER): add to the site's document vault, or a new version with `replaces` |
+| `GET /projects/{id}/documents` | `VIEW_PROJECT`: search the vault (paged); filters `category` (several), `uploadedBy`, `allVersions` |
+| `GET /projects/{id}/documents/{did}/versions` | `VIEW_PROJECT`: every version of a document, newest first |
+| `PUT /projects/{id}/documents/{did}` | `UPLOAD_DOCUMENTS`, uploader only: title, category, notes, visibility |
 
 Non-members get `404` for a project; members without the permission get `403`.
 
@@ -101,12 +105,12 @@ Non-members get `404` for a project; members without the permission get `403`.
 side and one party: one side proposes, the other accepts (final, locked), declines, or sends back changes (the next
 round); the sender may withdraw until it's answered. Every round is kept in `terms_round` with a note on what changed.
 
-**Lists** (`orders`, `payments`, `milestones`, `agreements`, `daily-logs`, `history`) are filtered and paged on the server and return
+**Lists** (`orders`, `payments`, `milestones`, `agreements`, `daily-logs`, `history`, `documents`) are filtered and paged on the server and return
 `{items, total, page, size, sum}` (`sum` = total amount of all matches, on payments). Common parameters:
 `q` (search), `from` / `to` (yyyy-mm-dd, India dates, both included), `sort=newest|oldest`, `page` (from 0),
 `size` (1 to 200, default 20). Own filters: orders `status`, `supplierId`, `unchecked`; payments `mode`, `kind`,
 `orderId`, `milestoneId`; milestones `status`, `payeeUserId`, `waiting`; agreements `status`, `partyUserId`, `waiting`;
-daily logs `item` (dates filter on the log's day)
+daily logs `item` (dates filter on the log's day); documents `category`, `uploadedBy`, `allVersions`
 (`status` and `kind` take several values, comma-separated). Example:
 `GET /projects/1/orders?q=cement&status=PLACED,ACCEPTED&from=2026-12-01&to=2026-12-31&sort=oldest`.
 
@@ -116,6 +120,18 @@ stages, milestones and daily logs list theirs in an `attachments` field. The typ
 are in config. Files lock (`ATTACHMENT_LOCKED`) once the item is settled: a truck's photos when the site confirms it,
 any order file when the order is rejected or cancelled, stage photos when the stage is DONE, payment proof unless the
 milestone is AGREED, REQUESTED or REJECTED. Removing hides the row; the file is kept.
+
+**Document vault.** Each site keeps its papers (sanction plan, drawings, structural drawings, agreements, soil report,
+bills, warranties) in one searchable list. A document is an `attachment` with purpose `DOCUMENT` on the project itself.
+Upload is multipart: a `file` part plus form fields `title`, `category` (config `document.categories`), `notes`
+(optional), `visibility` (`EVERYONE` or `ONLY_ME`) and `replaces` (optional: the document this is a new version of).
+It returns `{id, title, category, notes, visibility, revision, replacesId, latest, fileName, contentType, sizeBytes,
+uploadedBy, uploadedByName, uploadedAt, updatedAt}`. Search `q` matches title, file name and notes; the date range is on
+upload time. A new version gets revision + 1 and the old one drops out of the list (`allVersions=true` or `/versions`
+shows it); only the latest can be replaced (`DOCUMENT_REPLACED`), and removing the newest brings the one before back.
+`ONLY_ME` documents (e.g. the contractor's own dealer bills) are seen by their uploader alone, not even the owner: for
+anyone else they are `ATTACHMENT_NOT_FOUND`, and the history records them only as "private document". Suppliers never
+see the vault. Size limit `document.max-mb` (default 25); same file types as other attachments.
 
 **Daily log** (F18). One log per project per day: `{items: [{item, unit, quantity}], note}`, sent whole each time
 (it replaces the day). Only while the project is ACTIVE, and only for today and the last `daily-log.edit-days` days
@@ -193,13 +209,13 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 - `delivery`: one truck on an order line: quantity, delivered_on, status (RECORDED/CONFIRMED/DISPUTED), checked by/at, latitude, longitude
 - `payment`: project, order OR milestone, amount, paid_on, mode, kind (ADVANCE/PART/FINAL), reference, note
 - `daily_log`: project, log_date (unique per project), note; `daily_log_item`: item, unit, quantity (value list of the log)
-- `attachment`: project, purpose (DELIVERY/BILL/SIGN_OFF/PAYMENT_REQUEST/DAILY_LOG), exactly one of delivery / order_line / stage / milestone / daily_log (matching the purpose), file_name, content_type, size_bytes, storage_key, removed_at
+- `attachment`: project, purpose (DELIVERY/BILL/SIGN_OFF/PAYMENT_REQUEST/DAILY_LOG/DOCUMENT), exactly one of delivery / order_line / stage / milestone / daily_log (matching the purpose; none for DOCUMENT), file_name, content_type, size_bytes, storage_key, removed_at; vault documents only: title, category, notes, visibility (EVERYONE/ONLY_ME), revision, replaces_id (older version), replaced_at (set while a newer version exists)
 - `audit_event`: project, target (kind of record), target_id, action, detail; who and when are `created_by` / `created_at`. Only added, never changed
 - `app_config`: config_key, config_value, description
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V14`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
+Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V15`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `document.categories` (vault categories), `document.max-mb` (1 to 50, default 25), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
 `alerts.unconfirmed-days` (1 to 30, default 2), `rbac.lead` (extra permissions of a site lead). Stage plans are in the `stage_template` table.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
@@ -223,7 +239,7 @@ Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_
 | `agreement` | Agreements (contracts) |
 | `order` | Orders, lines (bills), deliveries (one per truck), stock |
 | `payment` | Payment ledger and paid/balance summaries |
-| `attachment` | Photos and PDFs on order lines, stages, milestones and daily logs; `FileStorage` (local folder or S3) |
+| `attachment` | Photos and PDFs on order lines, stages, milestones and daily logs; the site's document vault (`DocumentService`); `FileStorage` (local folder or S3) |
 | `dailylog` | The contractor's daily "used today" log |
 | `report` | Mismatch alerts and the daily owner summary (computed, no tables) |
 | `audit` | The project history: `AuditLog.record(...)` called by every service write, `Changes` for "old -> new" details |
@@ -254,6 +270,7 @@ The layout is one app: phone screens below 1024 px, sidebar + dashboard above.
 | `#/p/:id/log?date=` | Daily log: one number box per item on site with what's left, "something else", note, site photos; past days | daily-logs, stock, suppliers, attachments |
 | `#/p/:id/stages[/:stageId]` | Stage plan; one stage with its gates (sign-off, wait days), start / sign off / mark done, photos for the check | `GET/PUT /stages`, `POST /sign-off`, attachments |
 | `#/p/:id/orders[/:orderId]` | Stock and orders; place an order; per line each truck with photos, where it was recorded, confirm / dispute / fix the count; record a truck (adds the phone's location if allowed); bill details with amount and a "too high" warning, bill files; billed / paid / balance; record a payment | orders, stock, payments, attachments |
+| `#/p/:id/docs` | Document vault: search, category chips, older versions, dates; add a document (owner, contractor, architect, engineer) with "everyone" or "only me"; open, see versions, upload a new version, edit details, remove | documents, attachments |
 | `#/p/:id/history` | Owner only: every change with who and when; filter by kind of record, search, dates | history |
 | `#/p/:id/money?view=` | Agreements, payment terms and the ledger, each with search, filters, dates and "Show more" | agreements, milestones, payments |
 | `#/p/:id/agreements/:aid`, `#/p/:id/terms/:mid` | Current terms, whose turn, accept / suggest changes / decline / withdraw, every round with changed lines highlighted; payment terms add proof of work, ask, approve, pay | agreements or milestones, rounds |
@@ -264,8 +281,8 @@ Code layout (`frontend/src`): `api.ts` (all endpoints and types, one error type 
 "Needs you" with alerts), `hooks.ts` (route + URL query, load, paged load, action), `filters.tsx` + `listing.ts` (the one filter
 bar: search, chips, dropdowns, date presets, sort; state kept in the URL), `terms.tsx` (round history, answer panel),
 `ui.tsx` (page frame, tabs, building section, stock table), `attachments.tsx` (photo strip, full view, camera and file
-upload; photos shrink to 1600 px JPEG in the browser before upload), `screens/` (one file per screen).
-Long lists (orders, payments, terms, agreements) are filtered on the server; the stage plan (about 25 rows) in the browser.
+upload), `files.ts` (photos shrink to 1600 px JPEG in the browser before upload; files fetched with the token), `screens/` (one file per screen).
+Long lists (orders, payments, terms, agreements, documents) are filtered on the server; the stage plan (about 25 rows) in the browser.
 Buttons follow the backend rules, but the backend still decides; its error message is shown next to the button.
 
 ## CI
@@ -277,6 +294,6 @@ GitHub Actions builds and tests both apps on every push to `main` and on pull re
 Backend: login, projects (set up by the owner or the contractor), people with invited / joined, suppliers, stage plan with gates, agreed payment terms, orders
 with per-truck deliveries (location, checks, recounts, or logged on arrival with no order) and bills with amounts,
 payments kept by whoever's money it is (owner or contractor, by contract type), photo and PDF attachments (local
-or S3 storage), the contractor's daily log with stock left, mismatch alerts, a daily owner summary (in the app) and a
+or S3 storage), a searchable document vault per site with versions and private papers, the contractor's daily log with stock left, mismatch alerts, a daily owner summary (in the app) and a
 full history of changes.
 Frontend: every built backend feature has a screen (phone + desktop). Features get added step by step.
