@@ -238,6 +238,7 @@ function qs(query: ListQuery = {}): string {
   return text ? `?${text}` : ''
 }
 
+export interface OtpSent { codeLength: number; resendInSeconds: number; expiresInMinutes: number }
 export type TermsAction = 'accept' | 'decline' | 'withdraw'
 export interface DeliveryBody { quantity: number; deliveredOn?: string; latitude?: number; longitude?: number; billNo?: string; billDate?: string; billAmount?: number }
 export interface MilestoneBody { title: string; amount: number; payeeUserId: number; stageId?: number; terms?: string; note?: string }
@@ -245,6 +246,8 @@ export interface AgreementBody { partyUserId?: number; title: string; terms: str
 
 /** Every backend endpoint the app uses, grouped by feature. */
 export const api = {
+  /** Texts a login code to the phone (step one of login). */
+  sendOtp: (phone: string) => request<OtpSent>('POST', '/auth/otp/send', { phone }),
   login: (phone: string, otp: string, name?: string) =>
     request<LoginResponse>('POST', '/auth/login', { phone, otp, name: name || undefined }),
 

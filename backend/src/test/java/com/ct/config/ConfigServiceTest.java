@@ -30,6 +30,13 @@ class ConfigServiceTest {
         rows.put("daily-log.edit-days", "1");
         rows.put("alerts.unconfirmed-days", "2");
         rows.put("rbac.lead", "MANAGE_MEMBERS,EDIT_PROJECT");
+        rows.put("otp.length", "6");
+        rows.put("otp.expiry-minutes", "10");
+        rows.put("otp.resend-seconds", "60");
+        rows.put("otp.max-sends-per-hour", "5");
+        rows.put("otp.max-attempts", "5");
+        rows.put("otp.max-sends-per-ip-hour", "20");
+        rows.put("otp.max-sends-per-hour-all", "200");
         for (Role role : Role.values()) {
             rows.put("rbac.role." + role, "VIEW_PROJECT");
         }
@@ -39,6 +46,18 @@ class ConfigServiceTest {
     @Test
     void validRowsHaveNoErrors() {
         assertThat(ConfigService.validate(validRows())).isEmpty();
+    }
+
+    @Test
+    void checksOtpLimits() {
+        Map<String, String> rows = validRows();
+        rows.put("otp.length", "3");
+        rows.put("otp.max-attempts", "many");
+        rows.remove("otp.resend-seconds");
+        assertThat(ConfigService.validate(rows))
+                .anyMatch(error -> error.contains("otp.length must be a whole number from 4 to 8"))
+                .anyMatch(error -> error.contains("otp.max-attempts must be a whole number"))
+                .anyMatch(error -> error.contains("otp.resend-seconds must be a whole number"));
     }
 
     @Test

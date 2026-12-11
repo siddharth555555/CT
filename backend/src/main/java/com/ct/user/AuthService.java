@@ -4,7 +4,7 @@ import com.ct.common.ApiException;
 import com.ct.common.ErrorCode;
 import com.ct.common.PhoneNumbers;
 import com.ct.common.Text;
-import com.ct.config.ConfigService;
+import com.ct.otp.OtpService;
 import com.ct.security.JwtService;
 import com.ct.supplier.SupplierService;
 import com.ct.user.dto.LoginRequest;
@@ -14,9 +14,6 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-
 /**
  * Login, logout-everywhere and the current user's profile.
  */
@@ -24,14 +21,14 @@ import java.security.MessageDigest;
 public class AuthService {
 
     private final AppUserRepository users;
-    private final ConfigService configService;
+    private final OtpService otpService;
     private final JwtService jwtService;
     private final SupplierService supplierService;
 
-    public AuthService(AppUserRepository users, ConfigService configService, JwtService jwtService,
+    public AuthService(AppUserRepository users, OtpService otpService, JwtService jwtService,
                        SupplierService supplierService) {
         this.users = users;
-        this.configService = configService;
+        this.otpService = otpService;
         this.jwtService = jwtService;
         this.supplierService = supplierService;
     }
@@ -39,14 +36,13 @@ public class AuthService {
     /**
      * Logs in with phone + OTP and returns a token. Creates the user on first login, and links them
      * to a supplier contact with the same phone, if one exists.
-     * Until a real OTP provider exists, the only accepted OTP is {@code auth.dummy-otp}.
+     * The code must come from {@code POST /auth/otp/send} for this phone; see {@link OtpService#verify}
+     * for its errors. Doesn't roll back on those errors, so a wrong code is still counted.
      */
-    @Transactional
+    @Transactional(noRollbackFor = ApiException.class)
     public LoginResponse login(LoginRequest request) {
         String phone = PhoneNumbers.normalize(request.phone());
-        if (!otpMatches(request.otp())) {
-            throw new ApiException(ErrorCode.INVALID_OTP);
-        }
+        otpService.verify(phone, request.otp());
 
         String name = Text.trimToNull(request.name());
         AppUser user = users.findByPhone(phone)
@@ -75,12 +71,5 @@ public class AuthService {
     private AppUser findUser(Long userId) {
         return users.findById(userId)
                 .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND));
-    }
-
-    /** Constant-time comparison, so response timing doesn't reveal how much of the OTP matched. */
-    private boolean otpMatches(String otp) {
-        byte[] expected = configService.dummyOtp().getBytes(StandardCharsets.UTF_8);
-        byte[] actual = otp.trim().getBytes(StandardCharsets.UTF_8);
-        return MessageDigest.isEqual(expected, actual);
     }
 }

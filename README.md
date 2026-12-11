@@ -29,6 +29,21 @@ Environment variables: `APP_JWT_SECRET` (required, 32+ chars), `DB_URL`, `DB_USE
 `APP_S3_REGION` (default `us-east-1`; `auto` for R2), `APP_S3_ACCESS_KEY` / `APP_S3_SECRET_KEY` (empty = AWS default
 credentials), `APP_S3_PATH_STYLE=true` for MinIO. The bucket stays private: files are only served through the API.
 
+**Login codes (OTP by SMS).** `APP_OTP_PROVIDER` picks who sends them, and can be switched at any time with a
+restart:
+- `dummy` (default, dev and tests): sends nothing; the code is always `auth.dummy-otp` from app_config (123456).
+  Startup logs a warning. Never use it where real people log in.
+- `messagecentral` (production): [Message Central VerifyNow](https://messagecentral.com/product/verify-now/api)
+  creates the code, texts it from its own sender (no DLT template of ours) and checks it. Needs
+  `MSGCENTRAL_CUSTOMER_ID` (Console > Developer Guide > API Credentials > Customer ID) and `MSGCENTRAL_AUTH_TOKEN`
+  (same page, Generate Auth Token). Set both as env vars on the server only; the app won't start if either is missing.
+  `MSGCENTRAL_BASE_URL` defaults to `https://cpaas.messagecentral.com`.
+- Adding another (MSG91, Firebase): one class implementing `otp/OtpProvider` with
+  `@ConditionalOnProperty(name = "app.otp.provider", havingValue = "<name>")`, its env vars, then set `APP_OTP_PROVIDER`.
+
+Behind a hosting proxy, `APP_FORWARD_HEADERS` (default `native`) reads the client IP from `X-Forwarded-For` for the
+per-IP code limit; set `NONE` if the app faces the internet directly.
+
 **One command to check everything locally:** `./backend/local-check.sh`. It starts Postgres, runs all tests,
 then starts the app on real Postgres, checks `/health` and a login, lints and builds the frontend, and stops everything
 (Postgres included) at the end.
@@ -37,10 +52,14 @@ then starts the app on real Postgres, checks `/health` and a login, lints and bu
 (`.mvn/jvm.config`), test JVM 512 MB and `spring-boot:run` app 512 MB (`pom.xml`). Stop Postgres with
 `docker compose down` (add `-v` to also wipe its data).
 
-### Auth (dummy OTP for now)
+### Auth (phone + code by SMS)
 
 ```bash
-# Log in: any valid Indian mobile + the dummy OTP from app_config (123456)
+# Step 1: text a code (dummy provider: nothing is sent, the code is 123456)
+curl -X POST localhost:8080/auth/otp/send -H 'Content-Type: application/json' -d '{"phone":"9876543210"}'
+# -> {"codeLength":6,"resendInSeconds":60,"expiresInMinutes":10}
+
+# Step 2: log in with the code
 curl -X POST localhost:8080/auth/login -H 'Content-Type: application/json' \
   -d '{"phone":"9876543210","otp":"123456","name":"Siddharth"}'
 # -> {"token":"...","expiresAt":"...","user":{...}}
@@ -48,9 +67,15 @@ curl -X POST localhost:8080/auth/login -H 'Content-Type: application/json' \
 curl localhost:8080/me -H "Authorization: Bearer $TOKEN"
 ```
 
+Code limits (all in app_config, `otp.*`): one send per phone every `otp.resend-seconds` (60, else
+`OTP_RESEND_TOO_SOON`); `otp.max-sends-per-hour` per phone (5), `otp.max-sends-per-ip-hour` per IP (20) and
+`otp.max-sends-per-hour-all` for the whole app (200, protects SMS credit), else `OTP_LIMIT_REACHED`; a code works once,
+for `otp.expiry-minutes` (10, else `OTP_EXPIRED`), with `otp.max-attempts` wrong tries (5, then
+`OTP_TOO_MANY_ATTEMPTS` until a new code is sent). Provider down or token rejected: `OTP_SEND_FAILED` (502).
+
 | Endpoint | Who |
 | --- | --- |
-| `GET /health`, `POST /auth/login` | Public |
+| `GET /health`, `POST /auth/otp/send`, `POST /auth/login` | Public |
 | `POST /auth/logout-all`, `GET /me` | Any logged-in user |
 | `POST /projects`, `GET /projects` | Any logged-in user. The creator becomes OWNER, or with `myRole: CONTRACTOR` the contractor and site lead (`siteLead`), with the owner invited by `ownerPhone` if given |
 | `GET /projects/{id}` | Members with `VIEW_PROJECT`: full details + attributes |
@@ -212,10 +237,12 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 - `attachment`: project, purpose (DELIVERY/BILL/SIGN_OFF/PAYMENT_REQUEST/DAILY_LOG/DOCUMENT), exactly one of delivery / order_line / stage / milestone / daily_log (matching the purpose; none for DOCUMENT), file_name, content_type, size_bytes, storage_key, removed_at; vault documents only: title, category, notes, visibility (EVERYONE/ONLY_ME), revision, replaces_id (older version), replaced_at (set while a newer version exists)
 - `audit_event`: project, target (kind of record), target_id, action, detail; who and when are `created_by` / `created_at`. Only added, never changed
 - `app_config`: config_key, config_value, description
+- `otp_challenge`: one row per phone that asked for a code: provider, verification_ref (the provider's id for the
+  current code; null once used), sent_at, expires_at, failed_attempts, window_start + sends_in_window (hourly limit)
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V16`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `document.categories` (vault categories), `document.max-mb` (1 to 50, default 25), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
+Roles, permissions, the dummy OTP, login code limits (`otp.*`, see Auth), token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V17`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `document.categories` (vault categories), `document.max-mb` (1 to 50, default 25), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
 `alerts.unconfirmed-days` (1 to 30, default 2), `rbac.lead` (extra permissions of a site lead). Stage plans are in the `stage_template` table.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
@@ -231,6 +258,7 @@ Roles, permissions, the dummy OTP, token lifetime and public paths live in `app_
 | `security` | JWT issue/verify, security filter chain, current user |
 | `rbac` | `Role`, `Permission`, `ProjectAccess` (the `@access.can` check) |
 | `user` | Users, login, `/me` (`dto/` for requests and responses) |
+| `otp` | Login codes: `OtpProvider` (`DummyOtpProvider`, `MessageCentralOtpProvider`), `OtpService` (send and check, limits), `IpSendLimiter` |
 | `project` | Projects and members (`dto/` for requests and responses) |
 | `supplier` | Suppliers and project linking |
 | `stage` | Stage templates and project stage plans (stage tracker) |
@@ -291,7 +319,7 @@ GitHub Actions builds and tests both apps on every push to `main` and on pull re
 
 ## Status
 
-Backend: login, projects (set up by the owner or the contractor), people with invited / joined, suppliers, stage plan with gates, agreed payment terms, orders
+Backend: login by SMS code (swappable provider: dummy or Message Central, with send and wrong-code limits), projects (set up by the owner or the contractor), people with invited / joined, suppliers, stage plan with gates, agreed payment terms, orders
 with per-truck deliveries (location, checks, recounts, or logged on arrival with no order) and bills with amounts,
 payments kept by whoever's money it is (owner or contractor, by contract type), photo and PDF attachments (local
 or S3 storage), a searchable document vault per site with versions and private papers, the contractor's daily log with stock left, mismatch alerts, a daily owner summary (in the app) and a

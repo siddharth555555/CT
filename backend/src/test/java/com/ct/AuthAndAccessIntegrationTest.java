@@ -23,6 +23,7 @@ class AuthAndAccessIntegrationTest extends ApiTestSupport {
 
     @Test
     void loginWithDummyOtpCreatesUserAndReturnsToken() throws Exception {
+        sendOtp("9800000001").andExpect(status().isOk());
         mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginJson("9800000001", DUMMY_OTP, "Asha")))
                 .andExpect(status().isOk())
@@ -33,6 +34,7 @@ class AuthAndAccessIntegrationTest extends ApiTestSupport {
 
     @Test
     void wrongOtpIsRejected() throws Exception {
+        sendOtp("9800000002").andExpect(status().isOk());
         mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(loginJson("9800000002", "000000", null)))
                 .andExpect(status().isUnauthorized())
@@ -214,12 +216,14 @@ class AuthAndAccessIntegrationTest extends ApiTestSupport {
     void configChangesApplyWithoutRestart() throws Exception {
         jdbc.update("UPDATE app_config SET config_value = '654321' WHERE config_key = 'auth.dummy-otp'");
         try {
+            sendOtp("9899999999").andExpect(status().isOk());
+            mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content(loginJson("9899999999", DUMMY_OTP, null)))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(code("INVALID_OTP"));
             mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
                             .content(loginJson("9899999999", "654321", null)))
                     .andExpect(status().isOk());
-            mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
-                            .content(loginJson("9899999999", DUMMY_OTP, null)))
-                    .andExpect(status().isUnauthorized());
         } finally {
             jdbc.update("UPDATE app_config SET config_value = '123456' WHERE config_key = 'auth.dummy-otp'");
         }

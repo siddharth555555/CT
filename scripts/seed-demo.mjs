@@ -41,6 +41,7 @@ async function confirmTruck(who, truckPath) {
 }
 
 async function login(p) {
+  await call(null, 'POST', '/auth/otp/send', { phone: p.phone })
   const r = await call(null, 'POST', '/auth/login', { phone: p.phone, otp: OTP, name: p.name })
   p.token = r.token
   p.id = r.user.id
