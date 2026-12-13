@@ -87,6 +87,10 @@ fi
 (cd "$ROOT/frontend" && nohup npx vite --port 5173 --strictPort > "$RUN/frontend.log" 2>&1 & echo $! > "$RUN/frontend.pid")
 for _ in $(seq 1 30); do curl -fs localhost:5173 >/dev/null 2>&1 && break; sleep 1; done
 
+say "Making 98000 00009 a CT admin (this local database only)"
+(cd "$ROOT/backend" && docker compose exec -T postgres psql -q -U ct -d ct -c \
+  "UPDATE app_config SET config_value = '+919800000009' WHERE config_key = 'platform.admins' AND config_value = ''")
+
 say "Loading demo data (skipped if it's already there)"
 node "$ROOT/scripts/seed-demo.mjs" "$CT_API"
 
@@ -100,6 +104,8 @@ Open http://localhost:5173 — OTP for every login: 123456
   Engineer     98333 33333   Rakesh Singh (signs off structure)
   Supervisor   98444 44444   Sunil (checks deliveries)
   Supplier     98555 55555   Ravi Traders (supplier view)
+  Supplier 2   98777 77777   Shree Tiles (found in the marketplace)
+  CT admin     98000 00009   categories, reported pages, platform log
 
 Stop everything: ./scripts/run-local.sh stop
 Logs: backend/target/local-run/

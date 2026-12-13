@@ -12,6 +12,8 @@ const people = {
   engineer: { phone: '9833333333', name: 'Rakesh Singh' },
   supervisor: { phone: '9844444444', name: 'Sunil' },
   supplier: { phone: '9855555555', name: 'Ravi Traders' },
+  tiles: { phone: '9877777777', name: 'Shree Tiles' },
+  admin: { phone: '9800000009', name: 'CT Admin' },
 }
 const SAND_PHONE = '9866666666' // contact-only supplier: never logs in
 
@@ -79,6 +81,80 @@ async function seedAgreement(P, owner, contractor) {
 
 }
 
+const futureDay = (n) => daysAgo(-n)
+
+/**
+ * Supplier pages and the marketplace: Ravi and Shree Tiles make their own pages, the owner finds Shree Tiles
+ * and orders tiles, payments wait for the supplier to confirm, Ravi enters cash he got, the contractor has
+ * old dues and pays Ravi one lump sum, a review with a reply, and a fake page reported to the CT admin.
+ * The admin's phone must be in config platform.admins (run-local.sh sets it in the local database only).
+ */
+async function seedMarket({ P, V, ravi, raviV, order1 }) {
+  const { owner, contractor, supplier, tiles, supervisor } = people
+
+  // Ravi's own page: profile, delivery pincodes, catalog, then live.
+  await call(supplier, 'POST', '/me/supplier')
+  await call(supplier, 'PUT', '/me/supplier/profile', {
+    businessName: 'Ravi Traders', city: 'Gurugram', about: 'Cement, steel and bricks for houses in Gurugram since 2009.',
+    leadTimeDays: 1, minOrderText: '50 bags of cement', deliveryChargeText: 'Free above Rs 20,000',
+    citywide: false, pincodes: ['122016', '122017', '122018', '122011'],
+  })
+  for (const it of [
+    { category: 'CEMENT', name: 'UltraTech PPC', unit: 'BAG', rate: 395, minQty: 50 },
+    { category: 'CEMENT', name: 'ACC OPC 53 grade', unit: 'BAG', rate: 410, minQty: 50 },
+    { category: 'STEEL', name: 'Jindal TMT Fe 550D 12mm', unit: 'TON', rate: 62000 },
+    { category: 'BRICKS', name: 'Red clay bricks, first class', unit: 'NOS', rate: 8, minQty: 2000 },
+  ]) await call(supplier, 'POST', '/me/supplier/listings', it)
+  await call(supplier, 'POST', '/me/supplier/publish')
+
+  // Shree Tiles signs up on its own and lists tiles and sanitaryware, citywide.
+  await call(tiles, 'POST', '/me/supplier')
+  await call(tiles, 'PUT', '/me/supplier/profile', {
+    businessName: 'Shree Tiles & Sanitary', city: 'Gurugram', about: 'Floor and wall tiles, sanitaryware and fittings.',
+    leadTimeDays: 3, citywide: true, pincodes: ['122001'],
+  })
+  for (const it of [
+    { category: 'TILES', name: 'Kajaria vitrified 2x2 ft', unit: 'SQFT', rate: 58, minQty: 200 },
+    { category: 'TILES', name: 'Somany wall tile 1x1.5 ft', unit: 'SQFT', rate: 42 },
+    { category: 'SANITARYWARE', name: 'Hindware wall-hung WC', unit: 'NOS', rate: 9800 },
+  ]) await call(tiles, 'POST', '/me/supplier/listings', it)
+  const tilesPage = await call(tiles, 'POST', '/me/supplier/publish')
+
+  // A third page, in another city, that the owner reports as fake.
+  const fake = { phone: '9888888888', name: 'Cheap Cement Co' }
+  await login(fake)
+  await call(fake, 'POST', '/me/supplier')
+  await call(fake, 'PUT', '/me/supplier/profile', { businessName: 'Cheapest Cement India', city: 'Delhi', citywide: true, pincodes: ['110001'] })
+  await call(fake, 'POST', '/me/supplier/listings', { category: 'CEMENT', name: 'Any cement, lowest price', unit: 'BAG', rate: 150 })
+  const fakePage = await call(fake, 'POST', '/me/supplier/publish')
+  await call(owner, 'POST', `/market/suppliers/${fakePage.id}/report`, { reason: 'Rate is too low to be real and the phone does not answer.' })
+
+  // The owner finds Shree Tiles in the marketplace, adds it to Sharma house and orders tiles with a date.
+  const added = await call(owner, 'POST', `${P}/market/suppliers/${tilesPage.id}/add`)
+  let t = await call(owner, 'POST', `${P}/orders`, {
+    supplierId: added.supplierId, expectedOn: futureDay(4), notes: 'Ground floor rooms',
+    lines: [{ item: 'TILES', itemName: 'Kajaria vitrified 2x2 ft', unit: 'SQFT', quantity: 1200, rate: 58 }],
+  })
+  const T = `${P}/orders/${t.id}`
+  await call(tiles, 'POST', `${T}/accept`, { expectedOn: futureDay(3) })
+  t = await call(tiles, 'POST', `${T}/lines/${t.lines[0].id}/delivery`, { quantity: 600, deliveredOn: daysAgo(0) })
+  await confirmTruck(supervisor, `${T}/deliveries/${t.lines[0].deliveries[0].id}`)
+  await call(owner, 'POST', `${P}/payments`, { orderId: t.id, amount: 20000, mode: 'UPI', kind: 'ADVANCE', paidOn: daysAgo(0), reference: 'UPI 9921' })
+  await call(owner, 'PUT', `${T}/review`, { rating: 5, comment: 'Came a day early and the boxes were well packed.' })
+
+  // Ravi confirms the first advance; the UPI part payment still waits for him. He also enters cash he got.
+  const rows = await call(supplier, 'GET', '/me/supplier/payments?state=PENDING')
+  const advance = rows.flatMap((r) => r.payments).find((x) => x.amount === 50000)
+  if (advance) await call(supplier, 'POST', `${P}/payments/${advance.id}/confirm`)
+  await call(supplier, 'POST', `${P}/orders/${order1}/receipts`, { amount: 10000, mode: 'CASH', receivedOn: daysAgo(2), note: 'Cash at the shop' })
+  const review = await call(owner, 'PUT', `${P}/orders/${order1}/review`, { rating: 4, comment: 'Good steel. One cement truck was short, sorted out fast.' })
+  await call(supplier, 'POST', `/me/supplier/reviews/${review.id}/reply`, { reply: 'Thank you, sir. We recount every truck now.' })
+
+  // The contractor's old khata with Ravi, then one lump sum split across what's due.
+  await call(contractor, 'POST', `${V}/suppliers/${raviV.supplierId}/opening-balance`, { amount: 15000, note: 'Old khata before CT' })
+  await call(contractor, 'POST', `/me/dealers/${ravi.supplierId}/lump-sum`, { amount: 25000, mode: 'UPI', reference: 'UPI 5512' })
+}
+
 async function main() {
   for (const p of Object.values(people)) await login(p)
   const { owner, contractor, architect, engineer, supervisor, supplier } = people
@@ -100,6 +176,7 @@ async function main() {
   const project = await call(owner, 'POST', '/projects', {
     name: 'Sharma house', projectType: 'NEW_BUILD', contractType: 'LABOUR_MATERIAL', floors: 2,
     contractValue: 3800000, budget: 4200000, startDate: daysAgo(58),
+    attributes: { ADDRESS: 'Plot 14, Sector 21', CITY: 'Gurugram', PINCODE: '122016' },
   })
   const P = `/projects/${project.id}`
   for (const [p, role] of [[contractor, 'CONTRACTOR'], [architect, 'ARCHITECT'], [engineer, 'ENGINEER'], [supervisor, 'SUPERVISOR']]) {
@@ -148,6 +225,7 @@ async function main() {
       { item: 'STEEL', unit: 'TON', quantity: 4, rate: 62000 },
     ],
   })
+  const o1 = o.id
   const O = `${P}/orders/${o.id}`
   await call(supplier, 'POST', `${O}/accept`)
   const [cement, steel] = o.lines
@@ -210,7 +288,9 @@ async function main() {
   })
   await call(contractor, 'POST', `${V}/payments`, { orderId: truck.id, amount: 20000, mode: 'CASH', kind: 'PART' })
 
-  console.log('Demo data loaded: 3 sites, 6 people, 2 suppliers, 4 orders, 1 agreement (round 4), 3 payment terms, 6 payments, 2 daily logs.')
+  await seedMarket({ P, V, ravi, raviV, order1: o1 })
+
+  console.log('Demo data loaded: 3 sites, 8 people, 3 supplier pages in the marketplace (one reported), 5 orders, 1 agreement (round 4), 3 payment terms, payments waiting for the supplier, a review, old dues and a lump sum.')
 }
 
 main().catch((e) => {
