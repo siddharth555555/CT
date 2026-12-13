@@ -57,6 +57,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **Public endpoints that cost money or can be guessed are rate limited.** Login codes have a resend wait, per-phone, per-IP and app-wide hourly caps, and a wrong-code limit, all in `app_config` (`otp.*`). Tests never call a paid API: they use the dummy provider or a mock server. Check everything free before a paid call: the send step checks the number fits the purpose (log in needs an account, sign up needs one that has not joined) and sends no SMS otherwise.
 - **CORS is an allow-list.** Only origins in `APP_CORS_ORIGINS` may call the API from a browser; tokens go in the `Authorization` header, never a cookie, so credentials are not allowed cross-origin.
 - **Files only through the API.** Uploaded files are never on a public URL; the bucket stays private and every download checks project access. Check a file's type from its bytes, never its name or the browser's content type.
+- **Platform-wide actions have their own check.** Things that belong to no project (supplier pages, the marketplace, CT admin) use `@admin.isAdmin()` (phones in config `platform.admins`) or a check in the service, never a project permission. Their history rows have no project.
 - **Private rows stay hidden everywhere.** A row only its creator may see (an `ONLY_ME` vault document) is "not found" for everyone else, is left out of every list, and its audit detail names no content (e.g. "private document"), because the owner reads the history.
 
 ## 6. Error handling
@@ -125,6 +126,7 @@ Items marked **(owner rule)** come straight from the project owner. The rest are
 - **One look.** Colours come from the CSS variables in `index.css` (navy, amber, slate, status tints); amber is a fill, never text. Use the shared pieces (`card`, `pill`, `bar`, `Select`, `Sheet`, `Icon`) instead of one-off styles.
 - **No raw `<select>`.** Every dropdown is `Select` (`shell.tsx`): its choices open in the app's sheet, because a phone's native picker ignores the theme (it shows black in dark mode). **(owner rule)**
 - **Colour needs a key.** Wherever colour carries meaning (status pills, bars, the building drawing, timelines), show a `Legend` (`ui.tsx`) next to it, so nobody has to guess what green or amber means. **(owner rule)**
+- **Ask before money or anything that can't be undone.** Confirming or denying a payment, paying a lump sum and hiding a page use `ConfirmButton` (`ui.tsx`): a sheet that says what will happen and asks "Are you sure?".
 - **List filters live in the URL.** Use the shared `FilterBar` (search, chips, dropdowns, date presets, sort) and `usePaged`; screens don't keep their own filter state.
 - **Lint and build clean.** `npm run lint` with no warnings and `npm run build` pass before pushing.
 

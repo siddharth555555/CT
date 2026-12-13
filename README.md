@@ -43,6 +43,11 @@ restart:
 - Adding another (MSG91, Firebase): one class implementing `otp/OtpProvider` with
   `@ConditionalOnProperty(name = "app.otp.provider", havingValue = "<name>")`, its env vars, then set `APP_OTP_PROVIDER`.
 
+**Browser push** (phone and laptop alerts when the app is closed): `APP_PUSH_PROVIDER=dummy` (default) only keeps
+the in-app bell; `vapid` also sends web push. It needs `APP_VAPID_PUBLIC_KEY`, `APP_VAPID_PRIVATE_KEY` (a key pair made
+once, e.g. `npx web-push generate-vapid-keys`) and `APP_VAPID_SUBJECT` (`mailto:` or `https:` contact). Server env only.
+No SMS is sent for orders or payments: SMS is only for the login code.
+
 Behind a hosting proxy, `APP_FORWARD_HEADERS` (default `native`) reads the client IP from `X-Forwarded-For` for the
 per-IP code limit; set `NONE` if the app faces the internet directly.
 
@@ -238,6 +243,62 @@ Every error uses one shape, with codes, statuses and messages defined only in `c
 
 Clients should branch on `code`, not on the message. `errors` appears only for validation failures. Security errors (401/403) use the same format and codes.
 
+### Supplier pages, marketplace and two-way payments
+
+Suppliers sign up like anyone else and make their own page; CT staff don't list them. A page goes live as soon as
+it's complete (business name, city, at least one delivery pincode or citywide, at least one catalog item); a CT admin
+can hide a fake page. Owners and contractors browse the marketplace (logged in only; an owner with no sites can browse
+too). A pure supplier and site team members (architect, engineer, supervisor, viewer) don't see it
+(`MARKET_NOT_AVAILABLE`). A supplier who is also a contractor browses as the contractor.
+
+**Payments need the supplier's word.** A payment to a supplier on the app is `PENDING` until the supplier says
+"I got it" (`CONFIRMED`) or "Didn't get it" (`NOT_RECEIVED`, can still be confirmed later). Only confirmed money counts
+as paid; `money.pending` shows the rest. A supplier who is only a contact (never logged in) can't answer, so their
+payments are confirmed at once ("Supplier has no account"). The supplier can also enter money they got (a receipt);
+the buyer confirms it (it becomes a confirmed payment) or rejects it. Overpaying counts pending money too
+(`OVERPAYMENT`).
+
+**Dealer accounts.** Each buyer side (owner or contractor) sees one account per supplier across all their sites:
+delivered, paid (confirmed), waiting, due. A lump sum is split over that supplier's orders, oldest first, up to what's
+payable, one payment per order with a shared `batchId`. Old dues from before CT go in as an opening balance (an order
+marked `opening`, outside stock, alerts and sales). A statement link (`/#/statement/<token>`) opens without a login for
+`statement.link-days` days (30) and can be printed.
+
+**Orders** take a wanted date (`expectedOn`) and an exact item name per line (`itemName`, e.g. "UltraTech PPC"); the
+supplier can set the date when accepting; a late order shows `late` and raises `ORDER_LATE`. The supplier sees the
+site's address and phone only after accepting. After a delivery the buyer can rate the supplier (1 to 5 stars and a
+comment, one per order, can be changed); the supplier can reply once.
+
+**Alerts.** Order, delivery, payment, receipt and review events go to the people concerned as in-app notifications
+(the bell, `#/alerts`) and, when set up, browser push (see Auth above for the env vars). Nothing goes by SMS.
+
+| Endpoint | Who |
+| --- | --- |
+| `GET /me/home` | Any logged-in user: what their home screen shows (sites with spend and pending, supplier panel, market and admin flags, unread alerts) |
+| `GET /categories` | Any logged-in user: the categories with labels |
+| `POST /me/supplier`, `GET/PUT /me/supplier/profile` | Start, read or fill one's own supplier page (pincodes 6 digits) |
+| `POST/PUT/DELETE /me/supplier/listings[/{id}]` | Own catalog items: category, own name, unit, rate, min quantity (`INVALID_SUPPLY_ITEM` for an unknown category) |
+| `POST /me/supplier/publish` / `unpublish` | Go live (`PROFILE_INCOMPLETE` with what's missing) or come off the marketplace |
+| `GET /me/supplier/payments?state=`, `/tally`, `/sales?by=category\|item\|site\|month&from&to`, `/reviews`, `POST .../reviews/{id}/reply` | The supplier's money to accept, per-site tally, sales (CT orders only), reviews |
+| `GET /market/suppliers?q&category&projectId&sort`, `GET /market/suppliers/{id}` | Owners and contractors: live pages, with `deliversHere` for the chosen site; the phone shows only once the supplier is on one of your sites |
+| `POST /projects/{id}/market/suppliers/{sid}/add` | `MANAGE_SUPPLIERS`: add a marketplace supplier to a site |
+| `POST /market/suppliers/{id}/report` | Owners and contractors: report a fake page |
+| `POST /projects/{id}/orders/{oid}/accept` | Body may carry `expectedOn` |
+| `POST /projects/{id}/payments/{pid}/confirm` / `not-received` | The supplier of that order only |
+| `POST /projects/{id}/orders/{oid}/receipts`, `GET /projects/{id}/receipts`, `POST .../receipts/{rid}/confirm` / `reject` | Supplier enters money got; the buyer side decides |
+| `POST /projects/{id}/suppliers/{sid}/opening-balance` | `RECORD_PAYMENT`: old dues |
+| `GET/PUT /projects/{id}/orders/{oid}/review` | The buyer side, after a delivery |
+| `GET /me/dealers[/{sid}]`, `POST /me/dealers/{sid}/lump-sum`, `POST /me/dealers/{sid}/statement` | Owners and contractors: dealer accounts |
+| `GET /statements/{token}` | Public until the link expires (`STATEMENT_NOT_FOUND`) |
+| `GET /me/notifications`, `/unread-count`, `POST .../{id}/read`, `/read-all` | Own alerts |
+| `GET /me/push-key`, `POST/DELETE /me/push-subscriptions` | Browser push (key is null when not set up) |
+| `POST /admin/categories`, `GET /admin/suppliers`, `POST /admin/suppliers/{id}/hide` / `unhide`, `GET /admin/reports`, `GET /admin/audit` | CT admins (phones in config `platform.admins`) |
+
+New tables (`V21`): `supplier_delivery_area`, `catalog_item`, `payment_ack`, `payment_receipt`, `statement_link`,
+`supplier_review`, `supplier_report`, `notification`, `push_subscription`; new columns on `supplier` (page details,
+`listed_at`, `hidden_at`), `purchase_order` (`expected_on`, `opening`), `order_line` (`item_name`), `payment`
+(`batch_id`). Supplier pages and admin actions are logged in `audit_event` with no project (the platform log).
+
 ### Data model
 
 All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `version`):
@@ -266,8 +327,8 @@ All tables extend `BaseEntity` (`id`, `created_at`, `updated_at`, `created_by`, 
 
 ### Config and permissions (`app_config` table)
 
-Roles, permissions, the dummy OTP, login code limits (`otp.*`, see Auth), token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V18`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `document.categories` (vault categories), `document.max-mb` (1 to 50, default 25), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
-`alerts.unconfirmed-days` (1 to 30, default 2), `rbac.lead` (extra permissions of a site lead). Stage plans are in the `stage_template` table.
+Roles, permissions, the dummy OTP, login code limits (`otp.*`, see Auth), token lifetime and public paths live in `app_config` (seeded by migrations `V2` to `V21`). List values are comma-separated, e.g. `rbac.role.SUPPLIER = RECORD_DELIVERY`, `supply.items = CEMENT,SAND,...`, `project.attributes = ADDRESS,CITY,...`, `supply.units`, `payment.modes`, `attachment.types` (allowed file types), `attachment.max-mb` (1 to 50, default 10), `attachment.max-per-item` (default 10), `document.categories` (vault categories), `document.max-mb` (1 to 50, default 25), `daily-log.edit-days` (0 to 7, default 1: today and yesterday),
+`alerts.unconfirmed-days` (1 to 30, default 2), `rbac.lead` (extra permissions of a site lead), `supply.item-labels` (shown name of each category), `platform.admins` (CT admin phones, empty by default), `statement.link-days` (default 30). Stage plans are in the `stage_template` table.
 
 - Nothing is cached: values are read from the table on every use, so edits apply immediately.
 - Every row is validated at startup; the app won't start if any are wrong.
@@ -295,6 +356,13 @@ Roles, permissions, the dummy OTP, login code limits (`otp.*`, see Auth), token 
 | `dailylog` | The contractor's daily "used today" log |
 | `report` | Mismatch alerts and the daily owner summary (computed, no tables) |
 | `audit` | The project history: `AuditLog.record(...)` called by every service write, `Changes` for "old -> new" details |
+| `supplier` (page) | `SupplierPageService`: own page, catalog, delivery pincodes, publish |
+| `market` | Marketplace search, supplier page for buyers, add to site, report |
+| `review` | Ratings and replies |
+| `account` | Dealer accounts, lump sum, statement links, supplier tally and sales |
+| `notify` | In-app notifications and browser push (`PushSender`: dummy or VAPID) |
+| `admin` | CT admin: categories, hide / unhide pages, reports, platform log |
+| `home` | `GET /me/home`: what each person's home screen shows |
 
 ## Frontend
 
@@ -312,7 +380,8 @@ npm run lint
 starts Postgres, the backend and the frontend with memory capped, loads demo data through the API
 (`scripts/seed-demo.mjs`, skipped if already loaded) and prints the logins. Open http://localhost:5173, OTP `123456`.
 Owner `98765 43210`, contractor `98111 11111`, architect `98222 22222`, engineer `98333 33333`,
-supervisor `98444 44444`, supplier `98555 55555`. Stop with `./scripts/run-local.sh stop` (or `stop-local.command`).
+supervisor `98444 44444`, supplier `98555 55555`, a second supplier `98777 77777` (Shree Tiles), CT admin
+`98000 00009` (run-local.sh puts it in `platform.admins` in the local database only). Stop with `./scripts/run-local.sh stop` (or `stop-local.command`).
 The layout is one app, styled after the design prototype (navy `#14213D` and amber `#FCA311`, Anek Latin, the "Frame" logo).
 Below 900 px (phone): a top bar with the logo and a site dropdown, and five bottom tabs (Overview, Daily log, Stages,
 Material, Money; Docs and History are linked from the overview). From 900 px (laptop): a navy sidebar with the logo,
@@ -331,6 +400,13 @@ the site dropdown and every page of the site, and cards side by side.
 | `#/p/:id/money?view=` | Contract type in words, paid bar, four figures; then payment terms (a timeline: green paid, amber asked, navy approved, proof photo count), agreements and the ledger, each with search, filters, dates and "Show more" | project, agreements, milestones, payments |
 | `#/p/:id/agreements/:aid`, `#/p/:id/terms/:mid` | Current terms, whose turn, accept / suggest changes / decline / withdraw, every round with changed lines highlighted; payment terms add proof of work, ask, approve, pay | agreements or milestones, rounds |
 | `#/supplier` | Supplier's own orders across sites; accept or turn down; record deliveries | `GET /me/supplier`, orders |
+| `#/` (home) | Per role: owner and contractor see sites with spend and money waiting, a "Find suppliers" card and dealer accounts; a supplier sees new orders, deliveries, money to accept and their page; site team sees only their sites; a CT admin gets an admin card; someone with nothing can start "I sell material" | `GET /me/home` |
+| `#/alerts` | The bell: alerts, mark read, turn on phone alerts (browser push) | notifications, push |
+| `#/market[/:id]` | Find suppliers: search, category, site (shows who delivers there), sort; a page with items, rates, reviews, add to site, report | market |
+| `#/dealers[/:sid]` | Dealer accounts: totals, orders and payments, pay one lump sum, old dues, share a 30-day statement link | dealers |
+| `#/supplier/page`, `/payments`, `/sales`, `/reviews` | The supplier's page and catalog (publish), money to accept ("I got it" / "Didn't get it", each asks "Are you sure?"), sales by category / item / site / month, reviews with a reply | supplier |
+| `#/admin` | CT admin: supplier pages (hide / unhide), reports, categories, platform log | admin |
+| `#/statement/:token` | Public, printable dealer statement (no login) | `GET /statements/{token}` |
 
 Code layout (`frontend/src`): `api.ts` (all endpoints and types, one error type carrying the backend `code`),
 `format.ts` (₹ and date formats, names for codes), `rules.ts` (stage readiness, whose turn on terms, round diffs,
@@ -364,7 +440,9 @@ Both deploy from `main` on every push.
 - **Frontend (Vercel project, root `frontend/`)** uses `frontend/vercel.json` (Vite build into `dist/`). Its build
   env `VITE_API_URL` is the backend's public URL; the frontend's URLs go into the backend's `APP_CORS_ORIGINS`.
 - **Secrets set by hand in the Railway dashboard, never in the repo or chat:** `APP_JWT_SECRET`,
-  `MSGCENTRAL_CUSTOMER_ID`, `MSGCENTRAL_AUTH_TOKEN` (with `APP_OTP_PROVIDER=messagecentral`).
+  `MSGCENTRAL_CUSTOMER_ID`, `MSGCENTRAL_AUTH_TOKEN` (with `APP_OTP_PROVIDER=messagecentral`), and for browser push
+  `APP_VAPID_PUBLIC_KEY`, `APP_VAPID_PRIVATE_KEY`, `APP_VAPID_SUBJECT` (with `APP_PUSH_PROVIDER=vapid`).
+- **CT admins:** set `platform.admins` in the `app_config` table to the admin phone numbers (`+91...`, comma-separated).
 
 ## CI
 
@@ -377,5 +455,8 @@ with per-truck deliveries (location, checks, recounts, or logged on arrival with
 payments kept by whoever's money it is (owner or contractor, by contract type), photo and PDF attachments (local
 or S3 storage), a searchable document vault per site with versions and private papers, the contractor's daily log with stock left, mismatch alerts, a daily owner summary (in the app) and a
 full history of changes.
+Supplier side: suppliers make their own page and catalog, a logged-in marketplace with delivery pincodes, payments that
+count only once the supplier confirms, receipts, dealer accounts with lump sums, old dues and statement links, reviews,
+a sales view, in-app alerts with browser push, per-role home screens and a small CT admin.
 Frontend: every built backend feature has a screen (phone + desktop). Features get added step by step.
 Hosting: backend, Postgres and file bucket on Railway; frontend on Vercel (see Hosting).
