@@ -7,7 +7,7 @@ import { api, type OrderStatus, type ProjectSupplier, type Role } from '../api'
 import { go, useAction, useLoad, usePaged } from '../hooks'
 import { FilterBar, MoreButton } from '../filters'
 import { filterKey, listQuery, type FilterSpec } from '../listing'
-import { itemName, orderStatusName, unitName, units, qty, rupees } from '../format'
+import { itemName, orderStatusName, unitName, units, qty, rupees, todayIso } from '../format'
 import { ErrorText, Legend, Loading, Page, ProjectTabs, StockBars } from '../ui'
 import { canRecordDelivery, perDayUse, trucksToCheck } from '../rules'
 import { TruckButton } from '../truck'
@@ -87,11 +87,12 @@ export default function Orders({ projectId, role, query, completed }: {
 }
 
 
-interface Line { item: string; unit: string; quantity: string; rate: string }
+interface Line { item: string; unit: string; quantity: string; rate: string; itemName: string }
 
 function PlaceOrder({ projectId, suppliers }: { projectId: number; suppliers: ProjectSupplier[] }) {
   const [supplierId, setSupplierId] = useState<number | ''>('')
-  const [lines, setLines] = useState<Line[]>([{ item: '', unit: 'BAG', quantity: '', rate: '' }])
+  const [lines, setLines] = useState<Line[]>([{ item: '', unit: 'BAG', quantity: '', rate: '', itemName: '' }])
+  const [expectedOn, setExpectedOn] = useState('')
   const action = useAction()
   const items = suppliers.find((s) => s.supplierId === supplierId)?.items ?? []
 
@@ -103,7 +104,8 @@ function PlaceOrder({ projectId, suppliers }: { projectId: number; suppliers: Pr
     void action.run(async () => {
       const order = await api.placeOrder(projectId, {
         supplierId,
-        lines: lines.map((l) => ({ item: l.item, unit: l.unit, quantity: Number(l.quantity), rate: l.rate ? Number(l.rate) : undefined })),
+        expectedOn: expectedOn || undefined,
+        lines: lines.map((l) => ({ item: l.item, unit: l.unit, quantity: Number(l.quantity), rate: l.rate ? Number(l.rate) : undefined, itemName: l.itemName.trim() || undefined })),
       })
       go(`/p/${projectId}/orders/${order.id}`)
     })
@@ -120,6 +122,7 @@ function PlaceOrder({ projectId, suppliers }: { projectId: number; suppliers: Pr
             {suppliers.map((s) => <option key={s.supplierId} value={s.supplierId}>{s.name ?? s.phone}</option>)}
           </Select>
         </label>
+        <label>Needed by<span className="hint">Optional</span><input type="date" min={todayIso()} value={expectedOn} onChange={(e) => setExpectedOn(e.target.value)} /></label>
         {lines.map((l, i) => (
           <fieldset key={i} className="form" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12, margin: 0 }}>
             <legend className="small muted">Item {i + 1}</legend>
@@ -140,10 +143,11 @@ function PlaceOrder({ projectId, suppliers }: { projectId: number; suppliers: Pr
               <label>Quantity<input type="number" min={0} step="any" required value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} /></label>
               <label>Rate (₹)<span className="hint">Optional</span><input type="number" min={0} step="any" value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} /></label>
             </div>
+            <label>Exact name<span className="hint">Optional, like "UltraTech PPC 53 grade"</span><input maxLength={120} value={l.itemName} onChange={(e) => setLine(i, { itemName: e.target.value })} /></label>
           </fieldset>
         ))}
         <div className="btns">
-          <button className="btn secondary" type="button" onClick={() => setLines([...lines, { item: '', unit: 'BAG', quantity: '', rate: '' }])}>Add another item</button>
+          <button className="btn secondary" type="button" onClick={() => setLines([...lines, { item: '', unit: 'BAG', quantity: '', rate: '', itemName: '' }])}>Add another item</button>
           <button className="btn" type="submit" disabled={action.busy}>Place order</button>
         </div>
         <ErrorText error={action.error} />

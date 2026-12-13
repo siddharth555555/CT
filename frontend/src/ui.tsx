@@ -1,9 +1,9 @@
 /** Shared screen pieces: page frame (with the phone's top bar), project tabs, the building section drawing, the stock table and the "Needs you" list. */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Role, Stage, Stock } from './api'
 import { daysBetween, itemName, qty, stageCodeName, stageName, todayIso, unitName } from './format'
 import type { Need } from './rules'
-import { Icon, Logo, SiteSelect, type IconName } from './shell'
+import { Icon, Logo, Sheet, SiteSelect, type IconName } from './shell'
 import { useShell } from './hooks'
 
 export function Page({ back, title, sub, children, tabs, actions }: {
@@ -39,7 +39,10 @@ function TopBar() {
   const onSite = shell.projectId !== undefined && shell.sites.some((p) => p.id === shell.projectId)
   return (
     <div className="topbar">
-      <a className="logo-link" href="#/" aria-label="All sites"><Logo size={44} /></a>
+      <a className="logo-link" href="#/" aria-label="Home"><Logo size={44} /></a>
+      <a className="bell" href="#/alerts" aria-label={`Alerts${shell.home?.unread ? `, ${shell.home.unread} new` : ''}`}>
+        <Icon name="bell" />{shell.home?.unread ? <span className="badge">{shell.home.unread}</span> : null}
+      </a>
       {onSite
         ? <SiteSelect sites={shell.sites} current={shell.projectId} />
         : <>
@@ -55,6 +58,45 @@ export function Loading({ error }: { error?: string }) {
   return error
     ? <div className="page"><main><p className="error" role="alert">{error}</p></main></div>
     : <div className="page"><main><p className="muted" aria-live="polite">Loading…</p></main></div>
+}
+
+/**
+ * A button that asks "Are you sure?" in a sheet before it acts. For steps that are hard to take back, like
+ * saying a payment arrived (it then counts as paid).
+ */
+export function ConfirmButton({ label, question, detail, yes, onYes, busy, className = 'btn' }: {
+  label: string; question: string; detail?: ReactNode; yes: string; onYes: () => void; busy?: boolean; className?: string
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" className={className} disabled={busy} onClick={() => setOpen(true)}>{label}</button>
+      <Sheet open={open} title={question} onClose={() => setOpen(false)}>
+        <div className="form">
+          {detail && <p>{detail}</p>}
+          <div className="btns">
+            <button type="button" className="btn" disabled={busy} onClick={() => { setOpen(false); onYes() }}>{yes}</button>
+            <button type="button" className="btn secondary" onClick={() => setOpen(false)}>Not now</button>
+          </div>
+        </div>
+      </Sheet>
+    </>
+  )
+}
+
+/** A 1 to 5 star picker made of radio buttons, so it works with a keyboard and a screen reader. */
+export function StarPicker({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <fieldset className="stars">
+      <legend>Rating</legend>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <label key={n} className={n <= value ? 'on' : undefined}>
+          <input type="radio" name="stars" value={n} checked={value === n} onChange={() => onChange(n)} />
+          <span aria-hidden="true">★</span><span className="sr">{n} {n === 1 ? 'star' : 'stars'}</span>
+        </label>
+      ))}
+    </fieldset>
+  )
 }
 
 export function ErrorText({ error }: { error?: string }) {

@@ -1,6 +1,6 @@
 /** Small shared hooks: hash routing, loading data, and running an action with its error. */
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { ApiError, type Page, type ProjectSummary, type Role, type User } from './api'
+import { ApiError, type Home, type Page, type ProjectSummary, type Role, type User } from './api'
 
 export interface Route {
   /** "#/p/3/orders/14?q=x" → ["p", "3", "orders", "14"] */
@@ -181,6 +181,9 @@ export interface Shell {
   projectId?: number
   role?: Role
   isSupplier: boolean
+  /** From /me/home: may browse the market, is a CT admin, unread alerts, their supplier page if they have one. */
+  home?: Home
+  reloadHome: () => void
   onLogout: () => void
 }
 

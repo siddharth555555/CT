@@ -213,11 +213,28 @@ export function needsFor(input: {
 
 /** A mismatch alert as a "Needs you" entry: overuse links to the daily log, delivery alerts to the order. */
 export function alertNeed(projectId: number, a: Alert): Need {
-  const what = `${qty(a.quantity)} ${unitName(a.unit)} ${itemName(a.item).toLowerCase()}`
+  const order = `#/p/${projectId}/orders/${a.orderId}`
+  const dealer = a.supplierName ?? 'The supplier'
+  if (a.type === 'ORDER_LATE') {
+    return { key: `late-${a.orderId}`, href: order, waiting: true, title: `Order ${a.orderId} is late`,
+      detail: `${dealer} said it would come by ${day(a.since)}. Call them or change the order.` }
+  }
+  if (a.type === 'PAYMENT_NOT_RECEIVED') {
+    return { key: `nr-${a.orderId}-${a.since}-${a.amount}`, href: order, waiting: true,
+      title: `${dealer} says ${rupees(a.amount)} didn’t reach them`,
+      detail: `Paid ${day(a.since)} on order ${a.orderId}. Check the transfer and talk to them.` }
+  }
+  if (a.type === 'RECEIPT_WAITING') {
+    return { key: `rc-${a.orderId}-${a.since}-${a.amount}`, href: order, waiting: true,
+      title: `${dealer} got ${rupees(a.amount)}: is that right?`,
+      detail: `They entered it for order ${a.orderId} on ${day(a.since)}. Confirm it so it counts as paid.` }
+  }
+  const [item, unit, quantity] = [a.item ?? '', a.unit ?? '', a.quantity ?? 0]
+  const what = `${qty(quantity)} ${unitName(unit)} ${itemName(item).toLowerCase()}`
   if (a.type === 'OVERUSED') {
     return {
       key: `over-${a.item}-${a.unit}`, href: `#/p/${projectId}/log`, waiting: true,
-      title: `More ${itemName(a.item).toLowerCase()} used than delivered`,
+      title: `More ${itemName(item).toLowerCase()} used than delivered`,
       detail: `${what} logged beyond what arrived. Check the log or a missing delivery.`,
     }
   }
@@ -225,14 +242,14 @@ export function alertNeed(projectId: number, a: Alert): Need {
   const href = `#/p/${projectId}/orders/${a.orderId}`
   if (a.type === 'BILL_ABOVE_DELIVERED') {
     return { key: `bill-${a.lineId}`, href, waiting: true,
-      title: `${itemName(a.item)} bill is ${rupees(a.amount)} too high`,
-      detail: `${from}: billed more than the ${qty(a.quantity)} ${unitName(a.unit)} delivered are worth. Check the bill or the rate.` }
+      title: `${itemName(item)} bill is ${rupees(a.amount)} too high`,
+      detail: `${from}: billed more than the ${qty(quantity)} ${unitName(unit)} delivered are worth. Check the bill or the rate.` }
   }
   return a.type === 'DELIVERY_DISPUTED'
     ? { key: `disp-${a.deliveryId}`, href, waiting: true,
-        title: `Disputed ${itemName(a.item).toLowerCase()} delivery`, detail: `${from}: ${what}. Settle it with the supplier.` }
+        title: `Disputed ${itemName(item).toLowerCase()} delivery`, detail: `${from}: ${what}. Settle it with the supplier.` }
     : { key: `truck-${a.deliveryId}`, href, waiting: true,
-        title: `${itemName(a.item)} delivery not checked`, detail: `${from}: ${what}, waiting since ${day(a.since)}.` }
+        title: `${itemName(item)} delivery not checked`, detail: `${from}: ${what}, waiting since ${day(a.since)}.` }
 }
 
 /**

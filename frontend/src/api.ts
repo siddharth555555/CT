@@ -57,7 +57,8 @@ export interface Stage {
   completedOn: string | null; plannedStart: string | null; plannedEnd: string | null
   signedOffBy: number | null; signedOffAt: string | null; attachments: Attachment[]
 }
-export interface Money { total: number | null; paid: number; balance: number | null; status: PaymentStatus }
+/** paid counts only payments the supplier confirmed; pending = recorded and waiting for the supplier's answer. */
+export interface Money { total: number | null; paid: number; pending: number; balance: number | null; status: PaymentStatus }
 /** Shared by milestones and agreements: negotiated in rounds until the other side accepts. */
 export interface Negotiated {
   id: number; title: string; amount: number | null; terms: string | null; roundNo: number
@@ -82,9 +83,12 @@ export interface Page<T> { items: T[]; total: number; page: number; size: number
 
 /** Query for a list endpoint: search, date range (yyyy-mm-dd), order, paging and per-list filters. */
 export type ListQuery = Record<string, string | number | boolean | undefined>
+/** PENDING until the supplier says they got it; NOT_RECEIVED when they say they didn't. Milestone payments are always CONFIRMED. */
+export type PaymentState = 'PENDING' | 'CONFIRMED' | 'NOT_RECEIVED'
 export interface Payment {
   id: number; orderId: number | null; milestoneId: number | null; amount: number; paidOn: string
   mode: string; kind: PaymentKind; reference: string | null; note: string | null; recordedBy: number; recordedAt: string
+  state: PaymentState; ackNote: string | null; batchId: string | null
 }
 /** One truck unloading (F16). latitude/longitude: where the phone was when it was recorded, if shared. */
 export interface Delivery {
@@ -94,7 +98,7 @@ export interface Delivery {
 }
 /** deliveryStatus is worked out from the trucks; attachments are the bill's files. */
 export interface OrderLine {
-  id: number; item: string; unit: string; quantity: number; rate: number | null; amount: number | null
+  id: number; item: string; itemName: string | null; unit: string; quantity: number; rate: number | null; amount: number | null
   deliveredQty: number; deliveredAmount: number | null; deliveredOn: string | null; deliveryStatus: DeliveryStatus
   billNo: string | null; billDate: string | null; billAmount: number | null; billAboveDelivered: boolean
   deliveries: Delivery[]; attachments: Attachment[]
@@ -108,6 +112,12 @@ export interface Order {
   id: number; supplierId: number; supplierName: string | null; supplierPhone: string; status: OrderStatus
   boughtBy: 'OWNER' | 'CONTRACTOR'; notes: string | null; lines: OrderLine[]; money: Money | null; billed: number | null; payments: Payment[] | null
   placedBy: number; placedAt: string
+  /** When the supplier said it will come; `late` once that day has passed with goods still to come. */
+  expectedOn: string | null; late: boolean
+  /** An opening balance: old dues from before CT, not a real order. */
+  opening: boolean
+  /** The site's address and the buyer's phone: only for the order's own supplier, once they accepted. */
+  site: { name: string; address: string | null; phone: string | null } | null
 }
 /** inStock = delivered minus used (daily log); below zero means more was logged than delivered. */
 export interface Stock { item: string; unit: string; ordered: number; delivered: number; confirmed: number; used: number; inStock: number }
@@ -119,12 +129,13 @@ export interface DailyLog {
 }
 
 export type AlertType = 'OVERUSED' | 'DELIVERY_DISPUTED' | 'DELIVERY_UNCONFIRMED' | 'BILL_ABOVE_DELIVERED'
+  | 'ORDER_LATE' | 'PAYMENT_NOT_RECEIVED' | 'RECEIPT_WAITING'
 /**
  * A mismatch for the owner (F23). Order fields are set on truck and bill alerts; deliveryId on truck alerts;
  * amount (rupees above the delivered value) on bill alerts.
  */
 export interface Alert {
-  type: AlertType; item: string; unit: string; quantity: number; orderId: number | null; lineId: number | null
+  type: AlertType; item: string | null; unit: string | null; quantity: number | null; orderId: number | null; lineId: number | null
   deliveryId: number | null; supplierName: string | null; since: string | null; amount: number | null
 }
 /** One day on site (F24). payments/paidTotal are null without VIEW_PAYMENTS. */
@@ -138,10 +149,88 @@ export interface Summary {
 
 export type AuditTarget = 'PROJECT' | 'MEMBER' | 'SUPPLIER' | 'STAGE' | 'MILESTONE' | 'AGREEMENT' | 'ORDER'
   | 'ORDER_LINE' | 'DELIVERY' | 'PAYMENT' | 'ATTACHMENT' | 'DAILY_LOG'
+  | 'SUPPLIER_PAGE' | 'CATALOG_ITEM' | 'CATEGORY' | 'RECEIPT' | 'REVIEW' | 'STATEMENT'
 /** One entry in the project's history (F05). byName is null for changes made by the system. */
 export interface AuditEvent {
   id: number; target: AuditTarget; targetId: number; action: string; detail: string | null
   byUserId: number | null; byName: string | null; at: string
+}
+
+/** What the logged-in person sees first: one card per site, their supplier side, and what they may open. */
+export interface Home {
+  name: string | null; admin: boolean; market: boolean; unread: number
+  sites: {
+    id: number; name: string; role: Role; side: 'OWNER' | 'CONTRACTOR' | null; status: string
+    openOrders: number; lateOrders: number; paid: number | null; pending: number | null; due: number | null
+    receiptsWaiting: number; notReceived: number
+  }[]
+  supplier: {
+    id: number; businessName: string | null; listed: boolean; hiddenReason: string | null
+    newOrders: number; toDeliver: number; toConfirm: number; due: number
+  } | null
+}
+export interface Category { code: string; label: string }
+export interface CatalogItem {
+  id: number; category: string; categoryLabel: string; name: string; unit: string; rate: number | null
+  minQty: number | null; deliveryNote: string | null; leadTimeDays: number | null; rateUpdatedAt: string
+}
+export interface CatalogItemBody {
+  category: string; name: string; unit: string; rate?: number; minQty?: number; deliveryNote?: string; leadTimeDays?: number
+}
+/** A supplier's own page. `missing` lists, in plain words, what is still needed before it can go live. */
+export interface SupplierProfile {
+  id: number; phone: string; businessName: string | null; city: string | null; about: string | null; gstNo: string | null
+  leadTimeDays: number | null; minOrderText: string | null; deliveryChargeText: string | null; citywide: boolean
+  pincodes: string[]; listed: boolean; hidden: boolean; hiddenReason: string | null; items: CatalogItem[]
+  rating: number | null; reviewCount: number; missing: string[]
+}
+export interface SupplierProfileBody {
+  businessName: string; city?: string; about?: string; gstNo?: string; leadTimeDays?: number
+  minOrderText?: string; deliveryChargeText?: string; citywide: boolean; pincodes: string[]
+}
+export interface MarketCard {
+  id: number; businessName: string; city: string | null; categories: string[]; priceFrom: number | null
+  priceUnit: string | null; priceItem: string | null; rating: number | null; reviewCount: number
+  leadTimeDays: number | null; deliversHere: boolean | null; rateUpdatedAt: string | null; onMySites: boolean
+}
+export interface MarketSupplier {
+  id: number; businessName: string; city: string | null; about: string | null; gstNo: string | null
+  leadTimeDays: number | null; minOrderText: string | null; deliveryChargeText: string | null; citywide: boolean
+  pincodes: string[]; phone: string | null; items: CatalogItem[]; rating: number | null; reviewCount: number
+  reviews: { rating: number; comment: string | null; reply: string | null; at: string }[]
+  /** The caller's sites where they may add suppliers. */
+  sites: { id: number; name: string; added: boolean; deliversHere: boolean | null }[]
+}
+export interface Review {
+  id: number; orderId: number; projectName: string; rating: number; comment: string | null; reply: string | null
+  repliedAt: string | null; at: string
+}
+export interface Receipt {
+  id: number; projectId: number; projectName: string; orderId: number; supplierId: number; supplierName: string
+  amount: number; receivedOn: string; mode: string; reference: string | null; note: string | null
+  status: 'PENDING' | 'CONFIRMED' | 'REJECTED'; paymentId: number | null; decisionNote: string | null; at: string
+}
+/** due = delivered minus confirmed paid. */
+export interface DealerTotals { ordered: number; delivered: number; paid: number; pending: number; disputed: number; due: number }
+export interface DealerSummary { supplierId: number; name: string; phone: string; orders: number; sites: string[]; totals: DealerTotals }
+export interface DealerOrder {
+  projectId: number; projectName: string; orderId: number; placedAt: string; expectedOn: string | null
+  status: OrderStatus; opening: boolean; items: string; totals: DealerTotals; payable: number; payments: Payment[]
+}
+export interface DealerAccount { supplierId: number; name: string; phone: string; totals: DealerTotals; orders: DealerOrder[] }
+export interface Statement { dealerName: string; madeAt: string; expiresAt: string; totals: DealerTotals; orders: DealerOrder[] }
+export interface SupplierTally {
+  totals: DealerTotals; waiting: number
+  sites: { projectId: number; projectName: string; orders: number; totals: DealerTotals }[]
+}
+export interface Sales {
+  groupBy: string; total: number; quiet: string[]
+  rows: { key: string; label: string; orders: number; ordered: number; delivered: number }[]
+}
+export interface Notification { id: number; type: string; title: string; link: string | null; read: boolean; at: string }
+export interface AdminSupplier {
+  id: number; businessName: string | null; phone: string; city: string | null; listed: boolean; hidden: boolean
+  hiddenReason: string | null; items: number; rating: number | null; reviewCount: number; reports: number; listedAt: string | null
 }
 
 /** An error answer from the backend. `code` comes from the backend's ErrorCode enum. */
@@ -331,10 +420,13 @@ export const api = {
 
   orders: (id: number, query?: ListQuery) => request<Page<Order>>('GET', `${p(id)}/orders${qs(query)}`),
   order: (id: number, orderId: number) => request<Order>('GET', `${p(id)}/orders/${orderId}`),
-  placeOrder: (id: number, body: { supplierId: number; notes?: string; lines: { item: string; unit: string; quantity: number; rate?: number }[] }) =>
+  placeOrder: (id: number, body: { supplierId: number; notes?: string; expectedOn?: string; lines: { item: string; itemName?: string; unit: string; quantity: number; rate?: number }[] }) =>
     request<Order>('POST', `${p(id)}/orders`, body),
   orderAction: (id: number, orderId: number, action: 'accept' | 'reject' | 'cancel') =>
     request<Order>('POST', `${p(id)}/orders/${orderId}/${action}`),
+  /** The supplier accepts and says when it will come (blank keeps the date the site asked for). */
+  acceptOrder: (id: number, orderId: number, expectedOn?: string) =>
+    request<Order>('POST', `${p(id)}/orders/${orderId}/accept`, expectedOn ? { expectedOn } : undefined),
   /** One truck; latitude/longitude both or neither. */
   recordDelivery: (id: number, orderId: number, lineId: number, body: DeliveryBody) =>
     request<Order>('POST', `${p(id)}/orders/${orderId}/lines/${lineId}/delivery`, body),
@@ -396,4 +488,68 @@ export const api = {
   payments: (id: number, query?: ListQuery) => request<Page<Payment>>('GET', `${p(id)}/payments${qs(query)}`),
   recordPayment: (id: number, body: { orderId?: number; milestoneId?: number; amount: number; mode: string; kind: PaymentKind; paidOn?: string; reference?: string }) =>
     request<Payment>('POST', `${p(id)}/payments`, body),
+  /** The supplier's answer on a payment the site recorded. */
+  answerPayment: (id: number, paymentId: number, got: boolean, note?: string) =>
+    request<Payment>('POST', `${p(id)}/payments/${paymentId}/${got ? 'confirm' : 'not-received'}`, note ? { note } : undefined),
+  /** The supplier records money they got; the buyer confirms it. */
+  addReceipt: (id: number, orderId: number, body: { amount: number; mode: string; receivedOn?: string; reference?: string; note?: string }) =>
+    request<Receipt>('POST', `${p(id)}/orders/${orderId}/receipts`, body),
+  receipts: (id: number, query?: ListQuery) => request<Receipt[]>('GET', `${p(id)}/receipts${qs(query)}`),
+  decideReceipt: (id: number, receiptId: number, ok: boolean, note?: string) =>
+    request<Receipt>('POST', `${p(id)}/receipts/${receiptId}/${ok ? 'confirm' : 'reject'}`, note ? { note } : undefined),
+  openingBalance: (id: number, supplierId: number, body: { amount: number; note?: string }) =>
+    request<Order>('POST', `${p(id)}/suppliers/${supplierId}/opening-balance`, body),
+
+  home: () => request<Home>('GET', '/me/home'),
+  categories: () => request<Category[]>('GET', '/categories'),
+
+  /** Supplier's own page. */
+  becomeSupplier: () => request<SupplierProfile>('POST', '/me/supplier'),
+  supplierProfile: () => request<SupplierProfile>('GET', '/me/supplier/profile'),
+  saveSupplierProfile: (body: SupplierProfileBody) => request<SupplierProfile>('PUT', '/me/supplier/profile', body),
+  addListing: (body: CatalogItemBody) => request<CatalogItem>('POST', '/me/supplier/listings', body),
+  updateListing: (itemId: number, body: CatalogItemBody) => request<CatalogItem>('PUT', `/me/supplier/listings/${itemId}`, body),
+  removeListing: (itemId: number) => request<void>('DELETE', `/me/supplier/listings/${itemId}`),
+  publish: (live: boolean) => request<SupplierProfile>('POST', `/me/supplier/${live ? 'publish' : 'unpublish'}`),
+  supplierReviews: () => request<Review[]>('GET', '/me/supplier/reviews'),
+  replyReview: (reviewId: number, reply: string) => request<Review>('POST', `/me/supplier/reviews/${reviewId}/reply`, { reply }),
+  supplierTally: () => request<SupplierTally>('GET', '/me/supplier/tally'),
+  supplierPayments: (state?: PaymentState) => request<DealerOrder[]>('GET', `/me/supplier/payments${qs({ state })}`),
+  sales: (query: { groupBy: string; from?: string; to?: string }) => request<Sales>('GET', `/me/supplier/sales${qs(query)}`),
+
+  /** Marketplace (owners and contractors). */
+  market: (query: { category?: string; q?: string; projectId?: number; pincode?: string; sort?: string }) =>
+    request<MarketCard[]>('GET', `/market/suppliers${qs(query)}`),
+  marketSupplier: (supplierId: number) => request<MarketSupplier>('GET', `/market/suppliers/${supplierId}`),
+  addFromMarket: (id: number, supplierId: number) => request<ProjectSupplier>('POST', `${p(id)}/market/suppliers/${supplierId}/add`),
+  reportSupplier: (supplierId: number, reason: string) => request<void>('POST', `/market/suppliers/${supplierId}/report`, { reason }),
+
+  review: (id: number, orderId: number) => request<Review | undefined>('GET', `${p(id)}/orders/${orderId}/review`),
+  rate: (id: number, orderId: number, body: { rating: number; comment?: string }) =>
+    request<Review>('PUT', `${p(id)}/orders/${orderId}/review`, body),
+
+  /** Dealer accounts across the caller's sites. */
+  dealers: () => request<DealerSummary[]>('GET', '/me/dealers'),
+  dealer: (supplierId: number) => request<DealerAccount>('GET', `/me/dealers/${supplierId}`),
+  lumpSum: (supplierId: number, body: { amount: number; mode: string; paidOn?: string; reference?: string; note?: string; projectId?: number }) =>
+    request<{ batchId: string; parts: Payment[] }>('POST', `/me/dealers/${supplierId}/lump-sum`, body),
+  shareStatement: (supplierId: number) =>
+    request<{ token: string; path: string; expiresAt: string }>('POST', `/me/dealers/${supplierId}/statement`),
+  /** Opens without login. */
+  statement: (token: string) => request<Statement>('GET', `/statements/${encodeURIComponent(token)}`),
+
+  notifications: (page = 0) => request<Page<Notification>>('GET', `/me/notifications${qs({ page })}`),
+  unreadCount: () => request<{ count: number }>('GET', '/me/notifications/unread-count'),
+  readNotification: (notificationId: number) => request<void>('POST', `/me/notifications/${notificationId}/read`),
+  readAllNotifications: () => request<void>('POST', '/me/notifications/read-all'),
+  pushKey: () => request<{ key: string | null }>('GET', '/me/push-key'),
+  subscribePush: (body: { endpoint: string; p256dh: string; auth: string }) => request<void>('POST', '/me/push-subscriptions', body),
+
+  /** CT admins only. */
+  saveCategory: (body: Category) => request<Category[]>('POST', '/admin/categories', body),
+  adminSuppliers: () => request<AdminSupplier[]>('GET', '/admin/suppliers'),
+  hideSupplier: (supplierId: number, reason: string) => request<void>('POST', `/admin/suppliers/${supplierId}/hide`, { reason }),
+  unhideSupplier: (supplierId: number) => request<void>('POST', `/admin/suppliers/${supplierId}/unhide`),
+  reports: (query?: ListQuery) => request<Page<AuditEvent>>('GET', `/admin/reports${qs(query)}`),
+  adminAudit: (query?: ListQuery) => request<Page<AuditEvent>>('GET', `/admin/audit${qs(query)}`),
 }
