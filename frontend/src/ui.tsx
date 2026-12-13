@@ -4,7 +4,7 @@ import type { Role, Stage, Stock } from './api'
 import { daysBetween, itemName, qty, stageCodeName, stageName, todayIso, unitName } from './format'
 import type { Need } from './rules'
 import { Icon, Logo, Sheet, SiteSelect, type IconName } from './shell'
-import { useShell } from './hooks'
+import { useRoute, useShell } from './hooks'
 
 export function Page({ back, title, sub, children, tabs, actions }: {
   back?: { href: string; label: string }
@@ -27,8 +27,38 @@ export function Page({ back, title, sub, children, tabs, actions }: {
         {actions && <div className="actions">{actions}</div>}
       </header>
       <main>{children}</main>
-      {tabs}
+      {tabs ?? <AppTabs />}
     </div>
+  )
+}
+
+/**
+ * Phone only: bottom tabs on the pages that aren't inside a site (home, find suppliers, dealer accounts,
+ * a supplier's own pages, CT admin), so a phone reaches every page the laptop sidebar lists.
+ * Shows nothing when the person has only Home to go to.
+ */
+function AppTabs() {
+  const shell = useShell()
+  const route = useRoute()
+  if (!shell) return null
+  const top = route.parts[0]
+  const current = top === 'supplier' ? `supplier-${route.parts[1] ?? 'orders'}` : top === 'p' ? 'supplier-orders' : top ?? 'sites'
+  const buyer = shell.sites.some((s) => s.myRole === 'OWNER' || s.myRole === 'CONTRACTOR')
+  const tabs: [string, string, string, IconName][] = [['sites', 'Home', '#/', 'sites']]
+  if (shell.home?.market) tabs.push(['market', 'Suppliers', '#/market', 'search'])
+  if (buyer) tabs.push(['dealers', 'Dealers', '#/dealers', 'money'])
+  if (shell.isSupplier) {
+    tabs.push(['supplier-orders', 'Supply', '#/supplier', 'supply'], ['supplier-payments', 'Payments', '#/supplier/payments', 'money'])
+    if (!buyer) tabs.push(['supplier-page', 'My page', '#/supplier/page', 'docs'], ['supplier-sales', 'Sales', '#/supplier/sales', 'stages'])
+  }
+  if (shell.home?.admin) tabs.push(['admin', 'Admin', '#/admin', 'history'])
+  if (tabs.length < 2) return null
+  return (
+    <nav className="tabs" aria-label="Pages">
+      {tabs.slice(0, 5).map(([key, label, href, icon]) => (
+        <a key={key} href={href} aria-current={key === current ? 'page' : undefined}><span className="ic"><Icon name={icon} /></span>{label}</a>
+      ))}
+    </nav>
   )
 }
 

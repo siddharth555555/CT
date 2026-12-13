@@ -406,7 +406,10 @@ the site dropdown and every page of the site, and cards side by side.
 | `#/dealers[/:sid]` | Dealer accounts: totals, orders and payments, pay one lump sum, old dues, share a 30-day statement link | dealers |
 | `#/supplier/page`, `/payments`, `/sales`, `/reviews` | The supplier's page and catalog (publish), money to accept ("I got it" / "Didn't get it", each asks "Are you sure?"), sales by category / item / site / month, reviews with a reply | supplier |
 | `#/admin` | CT admin: supplier pages (hide / unhide), reports, categories, platform log | admin |
-| `#/statement/:token` | Public, printable dealer statement (no login) | `GET /statements/{token}` |
+| `#/statement/:token` | Public, printable dealer statement (no login); one card per order on a phone, a table on a laptop and in print | `GET /statements/{token}` |
+
+On a phone, pages outside a site (home, find suppliers, dealer accounts, a supplier's own pages, CT admin) get bottom
+tabs with the same links as the laptop sidebar, up to five; inside a site the five site tabs show instead.
 
 Code layout (`frontend/src`): `api.ts` (all endpoints and types, one error type carrying the backend `code`),
 `format.ts` (₹ and date formats, names for codes), `rules.ts` (stage readiness, whose turn on terms, round diffs,

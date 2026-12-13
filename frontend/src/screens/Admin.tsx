@@ -41,7 +41,7 @@ function Pages() {
           <li key={s.id} className="item row num">
             <span>
               <strong>{s.businessName ?? 'No name yet'}</strong>
-              <span className="small muted">{s.phone}{s.city ? `, ${s.city}` : ''}. {s.items} items. {stars(s.rating)}.{s.reports ? '' : ' No reports.'}</span>
+              <span className="small muted">{s.phone}{s.city ? `, ${s.city}` : ''}. {s.items} {s.items === 1 ? 'item' : 'items'}. {stars(s.rating)}.{s.reports ? '' : ' No reports.'}</span>
               {s.reports > 0 && <span className="small waiting">{s.reports} {s.reports === 1 ? 'report' : 'reports'}</span>}
               {s.hidden && <span className="small waiting">Hidden: {s.hiddenReason}</span>}
             </span>

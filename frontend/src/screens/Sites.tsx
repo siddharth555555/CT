@@ -106,6 +106,9 @@ function SupplierPanel({ sup }: { sup: NonNullable<Home['supplier']> }) {
           <div key={label}><dt><a href={href}>{label}</a></dt><dd className={hot ? 'waiting' : undefined}>{value}</dd></div>
         ))}
       </dl>
+      <p className="row small" style={{ gap: 16, flexWrap: 'wrap' }}>
+        <a href="#/supplier/page">My page and rates</a><a href="#/supplier/sales">Sales</a><a href="#/supplier/reviews">Reviews</a>
+      </p>
     </section>
   )
 }
