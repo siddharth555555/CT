@@ -2,7 +2,13 @@ package com.ct.payment;
 
 import com.ct.common.ListParams;
 import com.ct.common.PageResponse;
+import com.ct.order.OrderService;
+import com.ct.order.dto.OrderResponse;
+import com.ct.payment.dto.AnswerRequest;
+import com.ct.payment.dto.OpeningBalanceRequest;
 import com.ct.payment.dto.PaymentResponse;
+import com.ct.payment.dto.ReceiptRequest;
+import com.ct.payment.dto.ReceiptResponse;
 import com.ct.payment.dto.RecordPaymentRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -26,16 +32,79 @@ import java.util.List;
  * Payment ledger of a project. Each order and milestone also shows its own paid / balance.
  */
 @RestController
-@RequestMapping("/projects/{projectId}/payments")
+@RequestMapping("/projects/{projectId}")
 public class PaymentController {
 
     private final PaymentService paymentService;
+    private final OrderService orderService;
 
-    public PaymentController(PaymentService paymentService) {
+    public PaymentController(PaymentService paymentService, OrderService orderService) {
         this.paymentService = paymentService;
+        this.orderService = orderService;
     }
 
-    @PostMapping
+    /** The order's supplier says they got this payment. It then counts in balances. */
+    @PostMapping("/payments/{paymentId}/confirm")
+    @PreAuthorize("@access.can(#projectId, 'RESPOND_ORDER')")
+    public PaymentResponse confirm(@PathVariable @Positive Long projectId, @PathVariable @Positive Long paymentId,
+                                   @Valid @RequestBody(required = false) AnswerRequest request) {
+        return paymentService.answer(projectId, paymentId, AckStatus.CONFIRMED, request == null ? null : request.note());
+    }
+
+    /** The order's supplier says this payment didn't reach them; the payer is told. */
+    @PostMapping("/payments/{paymentId}/not-received")
+    @PreAuthorize("@access.can(#projectId, 'RESPOND_ORDER')")
+    public PaymentResponse notReceived(@PathVariable @Positive Long projectId,
+                                       @PathVariable @Positive Long paymentId,
+                                       @Valid @RequestBody(required = false) AnswerRequest request) {
+        return paymentService.answer(projectId, paymentId, AckStatus.NOT_RECEIVED,
+                request == null ? null : request.note());
+    }
+
+    /** The order's supplier enters money they got that the site hasn't recorded. */
+    @PostMapping("/orders/{orderId}/receipts")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("@access.can(#projectId, 'RESPOND_ORDER')")
+    public ReceiptResponse addReceipt(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
+                                      @Valid @RequestBody ReceiptRequest request) {
+        return paymentService.addReceipt(projectId, orderId, request);
+    }
+
+    /** Supplier entries: the paying side's own orders, or a supplier's own. */
+    @GetMapping("/receipts")
+    @PreAuthorize("@access.can(#projectId, 'VIEW_ORDERS')")
+    public List<ReceiptResponse> receipts(@PathVariable @Positive Long projectId,
+                                          @RequestParam(required = false) ReceiptStatus status,
+                                          @RequestParam(required = false) @Positive Long orderId) {
+        return paymentService.receipts(projectId, status, orderId);
+    }
+
+    @PostMapping("/receipts/{receiptId}/confirm")
+    @PreAuthorize("@access.can(#projectId, 'RECORD_PAYMENT')")
+    public ReceiptResponse confirmReceipt(@PathVariable @Positive Long projectId,
+                                          @PathVariable @Positive Long receiptId) {
+        return paymentService.decideReceipt(projectId, receiptId, true, null);
+    }
+
+    @PostMapping("/receipts/{receiptId}/reject")
+    @PreAuthorize("@access.can(#projectId, 'RECORD_PAYMENT')")
+    public ReceiptResponse rejectReceipt(@PathVariable @Positive Long projectId,
+                                         @PathVariable @Positive Long receiptId,
+                                         @Valid @RequestBody(required = false) AnswerRequest request) {
+        return paymentService.decideReceipt(projectId, receiptId, false, request == null ? null : request.note());
+    }
+
+    /** What the firm already owed this dealer before CT; counts for balances and lump sums only. */
+    @PostMapping("/suppliers/{supplierId}/opening-balance")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("@access.can(#projectId, 'RECORD_PAYMENT') and @access.can(#projectId, 'PLACE_ORDER')")
+    public OrderResponse openingBalance(@PathVariable @Positive Long projectId,
+                                        @PathVariable @Positive Long supplierId,
+                                        @Valid @RequestBody OpeningBalanceRequest request) {
+        return orderService.openingBalance(projectId, supplierId, request.amount(), request.note());
+    }
+
+    @PostMapping("/payments")
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("@access.can(#projectId, 'RECORD_PAYMENT')")
     public PaymentResponse record(@PathVariable @Positive Long projectId,
@@ -48,7 +117,7 @@ public class PaymentController {
      * on the payment date; {@code mode} is a code from config payment.modes; {@code kind} takes several
      * values (comma-separated).
      */
-    @GetMapping
+    @GetMapping("/payments")
     @PreAuthorize("@access.can(#projectId, 'VIEW_PAYMENTS') or @access.can(#projectId, 'RECORD_PAYMENT')")
     public PageResponse<PaymentResponse> list(@PathVariable @Positive Long projectId,
                                               @Valid @ModelAttribute ListParams params,

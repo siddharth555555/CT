@@ -33,6 +33,8 @@ public enum ErrorCode {
     INVALID_LOCATION(HttpStatus.BAD_REQUEST, "Give both latitude and longitude, or neither"),
     PLAN_SOURCE_REQUIRED(HttpStatus.BAD_REQUEST, "Name the template (planTemplate) or the site to copy (planFromProjectId)"),
     INVALID_STAGE_ROLE(HttpStatus.BAD_REQUEST, "A stage's work and sign-off need a working role, not a viewer or supplier"),
+    INVALID_PINCODE(HttpStatus.BAD_REQUEST, "A pincode is 6 digits"),
+    INVALID_CATEGORY(HttpStatus.BAD_REQUEST, "A category needs a code (CAPITALS, digits or _) and a name without = or |"),
     BAD_REQUEST(HttpStatus.BAD_REQUEST, "The request could not be processed"),
 
     // 401 Unauthorized
@@ -60,6 +62,13 @@ public enum ErrorCode {
     ATTACHMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Attachment not found"),
     DAILY_LOG_NOT_FOUND(HttpStatus.NOT_FOUND, "Nothing was logged for this day"),
     TEMPLATE_NOT_FOUND(HttpStatus.NOT_FOUND, "No stage template with this name"),
+    CATALOG_ITEM_NOT_FOUND(HttpStatus.NOT_FOUND, "Catalog item not found"),
+    MARKET_NOT_AVAILABLE(HttpStatus.NOT_FOUND, "Finding suppliers is for owners and contractors"),
+    PAYMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "Payment not found"),
+    RECEIPT_NOT_FOUND(HttpStatus.NOT_FOUND, "Payment received entry not found"),
+    REVIEW_NOT_FOUND(HttpStatus.NOT_FOUND, "Review not found"),
+    STATEMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "This statement link has expired or doesn't exist"),
+    NOTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "Alert not found"),
 
     // 405 / 413 / 415
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "This HTTP method is not supported here"),
@@ -92,6 +101,14 @@ public enum ErrorCode {
     TRUCK_PHOTO_REQUIRED(HttpStatus.CONFLICT, "Add a photo of the truck before confirming it"),
     DELIVERY_EXCEEDS_ORDER(HttpStatus.CONFLICT, "Delivered quantity can't be more than ordered"),
     OVERPAYMENT(HttpStatus.CONFLICT, "Payment is more than the balance due"),
+    PROFILE_INCOMPLETE(HttpStatus.CONFLICT,
+            "Add a business name, at least one catalog item and where you deliver before publishing"),
+    INVALID_PAYMENT_STATE(HttpStatus.CONFLICT, "This payment was already answered"),
+    INVALID_RECEIPT_STATE(HttpStatus.CONFLICT, "This entry was already answered"),
+    REVIEW_NOT_ALLOWED(HttpStatus.CONFLICT,
+            "Only the owner or contractor can rate a supplier, once something on the order was delivered"),
+    REVIEW_ALREADY_REPLIED(HttpStatus.CONFLICT, "You already replied to this review"),
+    SITE_PINCODE_REQUIRED(HttpStatus.CONFLICT, "Add the site's pincode in its details first"),
     ATTACHMENT_LOCKED(HttpStatus.CONFLICT,
             "Files can't be added or removed here any more (confirmed, done, approved or closed)"),
     DAILY_LOG_CLOSED(HttpStatus.CONFLICT, "This day's log can't be changed any more (or the day hasn't come yet)"),

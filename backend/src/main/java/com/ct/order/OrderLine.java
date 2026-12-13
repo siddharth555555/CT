@@ -39,6 +39,10 @@ public class OrderLine extends BaseEntity {
     @Column(name = "item", nullable = false, length = 40)
     private String item;
 
+    /** The supplier's own name for it (from their catalog), e.g. "UltraTech PPC 53 grade"; may be null. */
+    @Column(name = "item_name", length = 120)
+    private String itemName;
+
     /** Code from config key supply.units. */
     @Column(name = "unit", nullable = false, length = 20)
     private String unit;
@@ -73,9 +77,10 @@ public class OrderLine extends BaseEntity {
         // for JPA
     }
 
-    OrderLine(PurchaseOrder order, String item, String unit, BigDecimal quantity, BigDecimal rate) {
+    OrderLine(PurchaseOrder order, String item, String itemName, String unit, BigDecimal quantity, BigDecimal rate) {
         this.order = order;
         this.item = item;
+        this.itemName = itemName;
         this.unit = unit;
         this.quantity = quantity;
         this.rate = rate;
@@ -169,6 +174,10 @@ public class OrderLine extends BaseEntity {
 
     public PurchaseOrder getOrder() {
         return order;
+    }
+
+    public String getItemName() {
+        return itemName;
     }
 
     public String getItem() {

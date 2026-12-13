@@ -29,5 +29,12 @@ public enum AuditAction {
     SAVED,
     SKIPPED,
     RESTORED,
-    MOVED
+    MOVED,
+    PUBLISHED,
+    UNPUBLISHED,
+    HIDDEN,
+    UNHIDDEN,
+    REPORTED,
+    SHARED,
+    REPLIED
 }

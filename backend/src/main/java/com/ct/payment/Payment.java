@@ -58,6 +58,10 @@ public class Payment extends BaseEntity {
     @Column(name = "note", length = 500)
     private String note;
 
+    /** Shared by the per-order parts of one lump sum. */
+    @Column(name = "batch_id", length = 36)
+    private String batchId;
+
     protected Payment() {
         // for JPA
     }
@@ -73,6 +77,19 @@ public class Payment extends BaseEntity {
         this.kind = kind;
         this.reference = reference;
         this.note = note;
+    }
+
+    /** Marks this as one part of a lump sum. */
+    public void partOf(String batch) {
+        this.batchId = batch;
+    }
+
+    public String getBatchId() {
+        return batchId;
+    }
+
+    public Project getProject() {
+        return project;
     }
 
     public PurchaseOrder getOrder() {

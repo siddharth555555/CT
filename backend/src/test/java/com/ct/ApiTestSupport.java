@@ -134,6 +134,12 @@ abstract class ApiTestSupport {
                 .content(json));
     }
 
+    /** The supplier answers a payment: "confirm" or "not-received". */
+    protected ResultActions paymentAnswer(String token, long projectId, long paymentId, String action) throws Exception {
+        return mvc.perform(post("/projects/{id}/payments/{pid}/" + action, projectId, paymentId)
+                .header("Authorization", bearer(token)));
+    }
+
     /** confirm or dispute one truck. */
     protected ResultActions deliveryAction(String token, long projectId, long orderId, long deliveryId, String action)
             throws Exception {

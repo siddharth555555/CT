@@ -8,7 +8,14 @@ import com.ct.order.OrderLine;
 import com.ct.order.OrderService;
 import com.ct.order.PurchaseOrder;
 import com.ct.order.dto.StockResponse;
+import com.ct.order.Buyer;
 import com.ct.payment.MoneyAccess;
+import com.ct.payment.Payment;
+import com.ct.payment.PaymentAck;
+import com.ct.payment.PaymentService;
+import com.ct.payment.PaymentState;
+import com.ct.payment.ReceiptStatus;
+import com.ct.payment.dto.ReceiptResponse;
 import com.ct.payment.PaymentRepository;
 import com.ct.payment.dto.PaymentResponse;
 import com.ct.report.dto.AlertResponse;
@@ -22,6 +29,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Owner-facing reports built from data already stored, so nothing new is saved: mismatch alerts (F23)
@@ -40,9 +48,12 @@ public class ReportService {
     private final PaymentRepository payments;
     private final ConfigService configService;
     private final MoneyAccess money;
+    private final PaymentService paymentService;
 
     public ReportService(OrderService orderService, DailyLogService dailyLogService, ProjectStageRepository stages,
-                         PaymentRepository payments, ConfigService configService, MoneyAccess money) {
+                         PaymentRepository payments, ConfigService configService, MoneyAccess money,
+                         PaymentService paymentService) {
+        this.paymentService = paymentService;
         this.orderService = orderService;
         this.dailyLogService = dailyLogService;
         this.stages = stages;
@@ -91,7 +102,38 @@ public class ReportService {
         deliveries.sort((a, b) -> a.since() == null ? 1 : b.since() == null ? -1 : a.since().compareTo(b.since()));
         alerts.addAll(deliveries);
         alerts.addAll(bills);
+        alerts.addAll(moneyAlerts(projectId));
         return alerts;
+    }
+
+    /** Late orders, payments the supplier says they didn't get, and supplier entries to confirm. */
+    private List<AlertResponse> moneyAlerts(Long projectId) {
+        List<AlertResponse> out = new ArrayList<>();
+        LocalDate today = Dates.today();
+        for (PurchaseOrder order : orderService.liveOrders(projectId)) {
+            if (order.isLate(today)) {
+                out.add(new AlertResponse(AlertType.ORDER_LATE, null, null, null, order.getId(), null, null,
+                        order.getSupplier().displayName(), order.getExpectedOn(), null));
+            }
+        }
+        Buyer side = money.side(projectId);
+        if (side == null) {
+            return out;
+        }
+        List<Payment> all = payments.findByProjectIdOrderByPaidOnDescIdDesc(projectId).stream()
+                .filter(p -> p.getOrder() != null && p.getOrder().getBoughtBy() == side).toList();
+        Map<Long, PaymentAck> answers = paymentService.acksFor(all);
+        for (Payment p : all) {
+            if (PaymentResponse.state(p, answers.get(p.getId())) == PaymentState.NOT_RECEIVED) {
+                out.add(new AlertResponse(AlertType.PAYMENT_NOT_RECEIVED, null, null, null, p.getOrder().getId(),
+                        null, null, p.getOrder().getSupplier().displayName(), p.getPaidOn(), p.getAmount()));
+            }
+        }
+        for (ReceiptResponse r : paymentService.receipts(projectId, ReceiptStatus.PENDING, null)) {
+            out.add(new AlertResponse(AlertType.RECEIPT_WAITING, null, null, null, r.orderId(), null, null,
+                    r.supplierName(), r.receivedOn(), r.amount()));
+        }
+        return out;
     }
 
     /**
@@ -125,9 +167,10 @@ public class ReportService {
         List<PaymentResponse> paid = null;
         BigDecimal paidTotal = null;
         if (money.side(projectId) != null) {
-            paid = payments.findByProjectIdAndPaidOnOrderByIdAsc(projectId, date).stream()
-                    .filter(p -> money.sees(projectId, p))
-                    .map(PaymentResponse::from).toList();
+            List<Payment> day = payments.findByProjectIdAndPaidOnOrderByIdAsc(projectId, date).stream()
+                    .filter(p -> money.sees(projectId, p)).toList();
+            Map<Long, PaymentAck> answers = paymentService.acksFor(day);
+            paid = day.stream().map(p -> PaymentResponse.from(p, answers.get(p.getId()))).toList();
             paidTotal = paid.stream().map(PaymentResponse::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
         }
         return new SummaryResponse(date, dailyLogService.find(projectId, date).orElse(null), deliveries, changed,

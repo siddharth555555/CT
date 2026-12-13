@@ -33,6 +33,15 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     @EntityGraph(attributePaths = {"supplier", "lines"})
     List<PurchaseOrder> findByProjectIdAndStatusNotIn(Long projectId, Collection<OrderStatus> excluded);
 
+    /** A supplier's orders on every site, oldest first, for dealer accounts and the supplier's own tally. */
+    @EntityGraph(attributePaths = {"project", "supplier", "lines"})
+    List<PurchaseOrder> findBySupplierIdAndStatusNotInOrderByIdAsc(Long supplierId, Collection<OrderStatus> excluded);
+
+    /** Orders of these sites, oldest first, for the buyer's dealer accounts. */
+    @EntityGraph(attributePaths = {"project", "supplier", "lines"})
+    List<PurchaseOrder> findByProjectIdInAndStatusNotInOrderByIdAsc(Collection<Long> projectIds,
+                                                                    Collection<OrderStatus> excluded);
+
     /** An order of this project, or ORDER_NOT_FOUND (also when it belongs to another project). */
     default PurchaseOrder getOrThrow(Long id, Long projectId) {
         return findByIdAndProjectId(id, projectId).orElseThrow(() -> new ApiException(ErrorCode.ORDER_NOT_FOUND));

@@ -67,12 +67,20 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
         orderAction(supplier, projectId, orderId, "accept")
                 .andExpect(jsonPath("$.status").value("ACCEPTED"));
 
-        // Advance before any delivery
-        pay(owner, projectId, "{\"orderId\":" + orderId + ",\"amount\":20000,\"mode\":\"upi\",\"kind\":\"ADVANCE\","
+        // Advance before any delivery: it counts only once the supplier says they got it
+        long advance = idAt(pay(owner, projectId, "{\"orderId\":" + orderId + ",\"amount\":20000,\"mode\":\"upi\",\"kind\":\"ADVANCE\","
                 + "\"reference\":\"UTR123\"}")
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.mode").value("UPI"))
-                .andExpect(jsonPath("$.paidOn").isNotEmpty());
+                .andExpect(jsonPath("$.state").value("PENDING"))
+                .andExpect(jsonPath("$.paidOn").isNotEmpty())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        mvc.perform(get("/projects/{id}/orders/{oid}", projectId, orderId).header("Authorization", bearer(owner)))
+                .andExpect(jsonPath("$.money.paid").value(0))
+                .andExpect(jsonPath("$.money.pending").value(20000));
+        paymentAnswer(owner, projectId, advance, "confirm").andExpect(code("PAYMENT_NOT_FOUND"));
+        paymentAnswer(supplier, projectId, advance, "confirm")
+                .andExpect(jsonPath("$.state").value("CONFIRMED"));
         mvc.perform(get("/projects/{id}/orders/{oid}", projectId, orderId).header("Authorization", bearer(owner)))
                 .andExpect(jsonPath("$.money.paid").value(20000))
                 .andExpect(jsonPath("$.money.balance").value(140000))
@@ -127,8 +135,17 @@ class OrderPaymentIntegrationTest extends ApiTestSupport {
                 .andExpect(code("INVALID_PAYMENT_TARGET"));
         pay(contractor, projectId, "{\"orderId\":" + orderId + ",\"amount\":10,\"mode\":\"CASH\",\"kind\":\"PART\"}")
                 .andExpect(status().isForbidden());
-        pay(owner, projectId, "{\"orderId\":" + orderId + ",\"amount\":140000,\"mode\":\"CHEQUE\",\"kind\":\"FINAL\"}")
-                .andExpect(status().isCreated());
+        long last = idAt(pay(owner, projectId, "{\"orderId\":" + orderId + ",\"amount\":140000,\"mode\":\"CHEQUE\",\"kind\":\"FINAL\"}")
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        // Nothing more can be recorded while the cheque waits for the supplier
+        pay(owner, projectId, "{\"orderId\":" + orderId + ",\"amount\":1,\"mode\":\"CASH\",\"kind\":\"PART\"}")
+                .andExpect(code("OVERPAYMENT"));
+        paymentAnswer(supplier, projectId, last, "not-received")
+                .andExpect(jsonPath("$.state").value("NOT_RECEIVED"));
+        paymentAnswer(supplier, projectId, last, "confirm")
+                .andExpect(jsonPath("$.state").value("CONFIRMED"));
+        paymentAnswer(supplier, projectId, last, "not-received").andExpect(code("INVALID_PAYMENT_STATE"));
         mvc.perform(get("/projects/{id}/orders/{oid}", projectId, orderId).header("Authorization", bearer(supplier)))
                 .andExpect(jsonPath("$.money.status").value("PAID"))
                 .andExpect(jsonPath("$.money.balance").value(0));

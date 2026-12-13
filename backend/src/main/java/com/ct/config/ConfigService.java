@@ -11,9 +11,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Typed access to the {@code app_config} table.
@@ -49,6 +51,9 @@ public class ConfigService {
     static final String OTP_MAX_ATTEMPTS = "otp.max-attempts";
     static final String OTP_MAX_SENDS_PER_IP_HOUR = "otp.max-sends-per-ip-hour";
     static final String OTP_MAX_SENDS_PER_HOUR_ALL = "otp.max-sends-per-hour-all";
+    static final String SUPPLY_ITEM_LABELS = "supply.item-labels";
+    static final String PLATFORM_ADMINS = "platform.admins";
+    static final String STATEMENT_LINK_DAYS = "statement.link-days";
 
     /** File types the app can recognise from their bytes; attachment.types must be a subset. */
     public static final Set<String> KNOWN_FILE_TYPES =
@@ -105,10 +110,15 @@ public class ConfigService {
         }
     }
 
-    /** Whether a request path is reachable without a token (exact match). */
+    /**
+     * Whether a request path is reachable without a token: an exact match, or under an entry ending in
+     * {@code /**} (e.g. /statements/** opens /statements/abc).
+     */
     public boolean isPublicPath(String path) {
         return repository.findByConfigKey(PUBLIC_PATHS)
-                .map(row -> splitList(row.getConfigValue()).contains(path))
+                .map(row -> splitList(row.getConfigValue()).stream().anyMatch(entry -> entry.endsWith("/**")
+                        ? path.startsWith(entry.substring(0, entry.length() - 2)) && path.length() > entry.length() - 2
+                        : entry.equals(path)))
                 .orElse(false);
     }
 
@@ -145,6 +155,50 @@ public class ConfigService {
     /** Item codes a supplier can be tagged with, e.g. CEMENT, SAND. */
     public Set<String> supplyItems() {
         return Set.copyOf(splitList(required(SUPPLY_ITEMS)));
+    }
+
+    /**
+     * Category code -> shown name (config supply.item-labels), in the order of supply.items. A code with no
+     * label shows as itself.
+     */
+    public Map<String, String> supplyItemLabels() {
+        Map<String, String> labels = parseLabels(repository.findByConfigKey(SUPPLY_ITEM_LABELS)
+                .map(AppConfig::getConfigValue).orElse(""));
+        Map<String, String> ordered = new LinkedHashMap<>();
+        for (String code : splitList(required(SUPPLY_ITEMS))) {
+            ordered.put(code, labels.getOrDefault(code, code));
+        }
+        return ordered;
+    }
+
+    /**
+     * Adds a category or renames one (CT admin). Both config rows are rewritten together.
+     *
+     * @throws IllegalArgumentException if the code isn't UPPER_CASE letters, digits or _, or the label
+     *                                  is blank or holds = or |
+     */
+    public void saveCategory(String code, String label) {
+        if (!code.matches(CODE_REGEX) || label.isBlank() || label.contains("|") || label.contains("=")) {
+            throw new IllegalArgumentException("bad category");
+        }
+        Map<String, String> labels = supplyItemLabels();
+        labels.put(code, label.trim());
+        AppConfig items = repository.findByConfigKey(SUPPLY_ITEMS).orElseThrow();
+        items.change(String.join(",", labels.keySet()));
+        AppConfig names = repository.findByConfigKey(SUPPLY_ITEM_LABELS).orElseThrow();
+        names.change(labels.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue())
+                .collect(Collectors.joining("|")));
+    }
+
+    /** Phone numbers (+91...) of CT admins. */
+    public Set<String> platformAdmins() {
+        return Set.copyOf(splitList(repository.findByConfigKey(PLATFORM_ADMINS)
+                .map(AppConfig::getConfigValue).orElse("")));
+    }
+
+    /** Days a dealer statement link works. */
+    public int statementLinkDays() {
+        return intIn(STATEMENT_LINK_DAYS, required(STATEMENT_LINK_DAYS), 1, 365);
     }
 
     /** Units an order line may use, e.g. BAG, TON. */
@@ -291,6 +345,26 @@ public class ConfigService {
         checkInt(rows, OTP_MAX_ATTEMPTS, 1, 20, errors);
         checkInt(rows, OTP_MAX_SENDS_PER_IP_HOUR, 1, 100_000, errors);
         checkInt(rows, OTP_MAX_SENDS_PER_HOUR_ALL, 1, 1_000_000, errors);
+        checkInt(rows, STATEMENT_LINK_DAYS, 1, 365, errors);
+
+        if (!rows.containsKey(SUPPLY_ITEM_LABELS)) {
+            errors.add(SUPPLY_ITEM_LABELS + " is missing");
+        } else {
+            Map<String, String> labels = parseLabels(rows.get(SUPPLY_ITEM_LABELS));
+            for (String code : splitList(rows.get(SUPPLY_ITEMS))) {
+                if (!labels.containsKey(code)) {
+                    errors.add(SUPPLY_ITEM_LABELS + " has no label for " + code);
+                }
+            }
+        }
+        if (!rows.containsKey(PLATFORM_ADMINS)) {
+            errors.add(PLATFORM_ADMINS + " is missing");
+        }
+        for (String phone : splitList(rows.get(PLATFORM_ADMINS))) {
+            if (!phone.matches("\\+91[6-9]\\d{9}")) {
+                errors.add(PLATFORM_ADMINS + " entry '" + phone + "' must look like +919876543210");
+            }
+        }
 
         for (Map.Entry<String, String> row : rows.entrySet()) {
             if (!row.getKey().startsWith(ROLE_PREFIX)) {
@@ -348,6 +422,21 @@ public class ConfigService {
         return repository.findByConfigKey(key)
                 .map(AppConfig::getConfigValue)
                 .orElseThrow(() -> new IllegalStateException(key + " is missing from app_config"));
+    }
+
+    /** "CODE=Label|CODE=Label" -> map; entries without = are skipped. */
+    private static Map<String, String> parseLabels(String value) {
+        Map<String, String> labels = new LinkedHashMap<>();
+        if (value == null) {
+            return labels;
+        }
+        for (String entry : value.split("\\|")) {
+            int eq = entry.indexOf('=');
+            if (eq > 0) {
+                labels.put(entry.substring(0, eq).trim(), entry.substring(eq + 1).trim());
+            }
+        }
+        return labels;
     }
 
     /** Splits a comma-separated value, trimming spaces and dropping empty entries. */

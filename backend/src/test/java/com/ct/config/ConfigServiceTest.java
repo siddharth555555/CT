@@ -37,6 +37,9 @@ class ConfigServiceTest {
         rows.put("otp.max-attempts", "5");
         rows.put("otp.max-sends-per-ip-hour", "20");
         rows.put("otp.max-sends-per-hour-all", "200");
+        rows.put("supply.item-labels", "CEMENT=Cement|SAND=Sand");
+        rows.put("platform.admins", "");
+        rows.put("statement.link-days", "30");
         for (Role role : Role.values()) {
             rows.put("rbac.role." + role, "VIEW_PROJECT");
         }
@@ -46,6 +49,18 @@ class ConfigServiceTest {
     @Test
     void validRowsHaveNoErrors() {
         assertThat(ConfigService.validate(validRows())).isEmpty();
+    }
+
+    @Test
+    void checksMarketRows() {
+        Map<String, String> rows = validRows();
+        rows.put("supply.item-labels", "CEMENT=Cement");
+        rows.put("platform.admins", "12345");
+        rows.put("statement.link-days", "0");
+        assertThat(ConfigService.validate(rows))
+                .anyMatch(error -> error.contains("supply.item-labels has no label for SAND"))
+                .anyMatch(error -> error.contains("platform.admins entry '12345'"))
+                .anyMatch(error -> error.contains("statement.link-days"));
     }
 
     @Test

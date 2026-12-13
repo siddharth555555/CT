@@ -35,7 +35,8 @@ public class AuditLog {
     /**
      * Adds an entry, as the logged-in user. Must run inside the caller's write transaction.
      *
-     * @param detail short plain text such as "quantity 50 -> 45", or null
+     * @param projectId null for things that belong to no project (supplier pages, admin actions)
+     * @param detail    short plain text such as "quantity 50 -> 45", or null
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(Long projectId, AuditTarget target, Long targetId, AuditAction action, String detail) {
@@ -51,21 +52,40 @@ public class AuditLog {
     }
 
     /**
-     * Filtered page, newest first by default. Search matches the detail text, or a target id like "14";
+     * Filtered page, newest first by default. A null project lists the platform log (supplier pages, reports
+     * and CT admin actions). Search matches the detail text, or a target id like "14";
      * the date range is on when it happened; {@code targets} keeps only those kinds of record.
      */
+    /** Report counts per target id for one kind of platform record, e.g. supplier pages. */
+    @Transactional(readOnly = true)
+    public Map<Long, Long> platformCounts(AuditTarget target, AuditAction action) {
+        Map<Long, Long> counts = new java.util.HashMap<>();
+        events.countByTarget(target, action).forEach(row -> counts.put((Long) row[0], (Long) row[1]));
+        return counts;
+    }
+
     @Transactional(readOnly = true)
     public PageResponse<AuditEventResponse> list(Long projectId, ListParams params, List<AuditTarget> targets,
                                                  Long targetId) {
+        return list(projectId, params, targets, targetId, null);
+    }
+
+    /** Same as above, keeping only the given actions (e.g. REPORTED). */
+    @Transactional(readOnly = true)
+    public PageResponse<AuditEventResponse> list(Long projectId, ListParams params, List<AuditTarget> targets,
+                                                 Long targetId, List<AuditAction> actions) {
         String text = params.text();
         Specification<AuditEvent> spec = (root, query, cb) -> {
             List<Predicate> where = new ArrayList<>();
-            where.add(cb.equal(root.get("projectId"), projectId));
+            where.add(projectId == null ? cb.isNull(root.get("projectId")) : cb.equal(root.get("projectId"), projectId));
             if (targets != null && !targets.isEmpty()) {
                 where.add(root.get("target").in(targets));
             }
             if (targetId != null) {
                 where.add(cb.equal(root.get("targetId"), targetId));
+            }
+            if (actions != null && !actions.isEmpty()) {
+                where.add(root.get("action").in(actions));
             }
             if (text != null) {
                 Long id = Specs.asId(text);
