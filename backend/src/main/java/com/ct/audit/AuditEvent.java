@@ -16,7 +16,8 @@ import jakarta.persistence.Table;
 @Table(name = "audit_event")
 public class AuditEvent extends BaseEntity {
 
-    @Column(name = "project_id", nullable = false, updatable = false)
+    /** Null for things that belong to no project: supplier pages and CT admin actions. */
+    @Column(name = "project_id", updatable = false)
     private Long projectId;
 
     @Enumerated(EnumType.STRING)

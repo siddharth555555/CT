@@ -1,10 +1,10 @@
 /** Shared screen pieces: page frame (with the phone's top bar), project tabs, the building section drawing, the stock table and the "Needs you" list. */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Role, Stage, Stock } from './api'
 import { daysBetween, itemName, qty, stageCodeName, stageName, todayIso, unitName } from './format'
 import type { Need } from './rules'
-import { Icon, Logo, SiteSelect, type IconName } from './shell'
-import { useShell } from './hooks'
+import { Icon, Logo, Sheet, SiteSelect, type IconName } from './shell'
+import { useRoute, useShell } from './hooks'
 
 export function Page({ back, title, sub, children, tabs, actions }: {
   back?: { href: string; label: string }
@@ -27,8 +27,38 @@ export function Page({ back, title, sub, children, tabs, actions }: {
         {actions && <div className="actions">{actions}</div>}
       </header>
       <main>{children}</main>
-      {tabs}
+      {tabs ?? <AppTabs />}
     </div>
+  )
+}
+
+/**
+ * Phone only: bottom tabs on the pages that aren't inside a site (home, find suppliers, dealer accounts,
+ * a supplier's own pages, CT admin), so a phone reaches every page the laptop sidebar lists.
+ * Shows nothing when the person has only Home to go to.
+ */
+function AppTabs() {
+  const shell = useShell()
+  const route = useRoute()
+  if (!shell) return null
+  const top = route.parts[0]
+  const current = top === 'supplier' ? `supplier-${route.parts[1] ?? 'orders'}` : top === 'p' ? 'supplier-orders' : top ?? 'sites'
+  const buyer = shell.sites.some((s) => s.myRole === 'OWNER' || s.myRole === 'CONTRACTOR')
+  const tabs: [string, string, string, IconName][] = [['sites', 'Home', '#/', 'sites']]
+  if (shell.home?.market) tabs.push(['market', 'Suppliers', '#/market', 'search'])
+  if (buyer) tabs.push(['dealers', 'Dealers', '#/dealers', 'money'])
+  if (shell.isSupplier) {
+    tabs.push(['supplier-orders', 'Supply', '#/supplier', 'supply'], ['supplier-payments', 'Payments', '#/supplier/payments', 'money'])
+    if (!buyer) tabs.push(['supplier-page', 'My page', '#/supplier/page', 'docs'], ['supplier-sales', 'Sales', '#/supplier/sales', 'stages'])
+  }
+  if (shell.home?.admin) tabs.push(['admin', 'Admin', '#/admin', 'history'])
+  if (tabs.length < 2) return null
+  return (
+    <nav className="tabs" aria-label="Pages">
+      {tabs.slice(0, 5).map(([key, label, href, icon]) => (
+        <a key={key} href={href} aria-current={key === current ? 'page' : undefined}><span className="ic"><Icon name={icon} /></span>{label}</a>
+      ))}
+    </nav>
   )
 }
 
@@ -39,7 +69,10 @@ function TopBar() {
   const onSite = shell.projectId !== undefined && shell.sites.some((p) => p.id === shell.projectId)
   return (
     <div className="topbar">
-      <a className="logo-link" href="#/" aria-label="All sites"><Logo size={44} /></a>
+      <a className="logo-link" href="#/" aria-label="Home"><Logo size={44} /></a>
+      <a className="bell" href="#/alerts" aria-label={`Alerts${shell.home?.unread ? `, ${shell.home.unread} new` : ''}`}>
+        <Icon name="bell" />{shell.home?.unread ? <span className="badge">{shell.home.unread}</span> : null}
+      </a>
       {onSite
         ? <SiteSelect sites={shell.sites} current={shell.projectId} />
         : <>
@@ -55,6 +88,45 @@ export function Loading({ error }: { error?: string }) {
   return error
     ? <div className="page"><main><p className="error" role="alert">{error}</p></main></div>
     : <div className="page"><main><p className="muted" aria-live="polite">Loading…</p></main></div>
+}
+
+/**
+ * A button that asks "Are you sure?" in a sheet before it acts. For steps that are hard to take back, like
+ * saying a payment arrived (it then counts as paid).
+ */
+export function ConfirmButton({ label, question, detail, yes, onYes, busy, className = 'btn' }: {
+  label: string; question: string; detail?: ReactNode; yes: string; onYes: () => void; busy?: boolean; className?: string
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" className={className} disabled={busy} onClick={() => setOpen(true)}>{label}</button>
+      <Sheet open={open} title={question} onClose={() => setOpen(false)}>
+        <div className="form">
+          {detail && <p>{detail}</p>}
+          <div className="btns">
+            <button type="button" className="btn" disabled={busy} onClick={() => { setOpen(false); onYes() }}>{yes}</button>
+            <button type="button" className="btn secondary" onClick={() => setOpen(false)}>Not now</button>
+          </div>
+        </div>
+      </Sheet>
+    </>
+  )
+}
+
+/** A 1 to 5 star picker made of radio buttons, so it works with a keyboard and a screen reader. */
+export function StarPicker({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <fieldset className="stars">
+      <legend>Rating</legend>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <label key={n} className={n <= value ? 'on' : undefined}>
+          <input type="radio" name="stars" value={n} checked={value === n} onChange={() => onChange(n)} />
+          <span aria-hidden="true">★</span><span className="sr">{n} {n === 1 ? 'star' : 'stars'}</span>
+        </label>
+      ))}
+    </fieldset>
+  )
 }
 
 export function ErrorText({ error }: { error?: string }) {

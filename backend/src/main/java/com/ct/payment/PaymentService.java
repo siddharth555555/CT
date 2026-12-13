@@ -18,7 +18,12 @@ import com.ct.milestone.MilestoneStatus;
 import com.ct.order.Buyer;
 import com.ct.order.PurchaseOrder;
 import com.ct.order.PurchaseOrderRepository;
+import com.ct.notify.NotificationService;
+import com.ct.notify.NotificationType;
+import com.ct.order.OrderService;
 import com.ct.payment.dto.PaymentResponse;
+import com.ct.payment.dto.ReceiptRequest;
+import com.ct.payment.dto.ReceiptResponse;
 import com.ct.payment.dto.RecordPaymentRequest;
 import com.ct.project.Project;
 import com.ct.project.ProjectRepository;
@@ -33,6 +38,7 @@ import jakarta.persistence.criteria.Root;
 import org.springframework.data.domain.Page;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -58,10 +64,17 @@ public class PaymentService {
     private final EntityManager entityManager;
     private final AuditLog audit;
     private final MoneyAccess money;
+    private final PaymentAckRepository acks;
+    private final SupplierReceiptRepository receipts;
+    private final NotificationService notifications;
 
     public PaymentService(PaymentRepository payments, ProjectRepository projects, PurchaseOrderRepository orders,
                           MilestoneRepository milestones, ConfigService configService, EntityManager entityManager,
-                          AuditLog audit, MoneyAccess money) {
+                          AuditLog audit, MoneyAccess money, PaymentAckRepository acks,
+                          SupplierReceiptRepository receipts, NotificationService notifications) {
+        this.acks = acks;
+        this.receipts = receipts;
+        this.notifications = notifications;
         this.audit = audit;
         this.money = money;
         this.payments = payments;
@@ -110,19 +123,168 @@ public class PaymentService {
             }
             summary = forMilestone(milestone);
         }
-        if (summary.balance() != null && request.amount().compareTo(summary.balance()) > 0) {
+        if (summary.payable() != null && request.amount().compareTo(summary.payable()) > 0) {
             throw new ApiException(ErrorCode.OVERPAYMENT);
         }
 
         LocalDate paidOn = request.paidOn() != null ? request.paidOn() : Dates.today();
-        Payment payment = payments.save(new Payment(project, order, milestone, request.amount(), paidOn,
+        Payment payment = save(new Payment(project, order, milestone, request.amount(), paidOn,
                 mode, request.kind(), Text.trimToNull(request.reference()), Text.trimToNull(request.note())));
+        return PaymentResponse.from(payment, null);
+    }
+
+    /**
+     * Saves a checked payment, audits it and, for an order, asks its supplier to confirm it. Also used by
+     * lump sums, which split one amount into per-order payments.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Payment save(Payment payment) {
+        payments.save(payment);
+        PurchaseOrder order = payment.getOrder();
+        Long projectId = payment.getProject().getId();
         audit.record(projectId, AuditTarget.PAYMENT, payment.getId(), AuditAction.RECORDED,
-                request.amount().stripTrailingZeros().toPlainString() + " " + mode + " " + request.kind()
-                        + (order != null ? " for order " + order.getId() : " for milestone " + milestone.getId())
-                        + (payment.getReference() != null ? ", ref " + payment.getReference() : ""));
+                plain(payment.getAmount()) + " " + payment.getMode() + " " + payment.getKind()
+                        + (order != null ? " for order " + order.getId() : " for milestone "
+                        + payment.getMilestone().getId())
+                        + (payment.getReference() != null ? ", ref " + payment.getReference() : "")
+                        + (payment.getBatchId() != null ? ", part of a lump sum" : ""));
         payments.flush();
-        return PaymentResponse.from(payment);
+        if (order != null && order.getSupplier().getUser() == null) {
+            // A contact-only supplier has no account to accept with; the buyer side speaks for them,
+            // as it does for their orders.
+            acks.save(new PaymentAck(payment, AckStatus.CONFIRMED, "Supplier has no account"));
+        } else if (order != null) {
+            notifications.notify(order.getSupplier().getUser().getId(), NotificationType.PAYMENT_RECORDED,
+                    payment.getProject().getName() + " paid ₹" + plain(payment.getAmount()) + " on order "
+                            + order.getId() + ". Did you get it?", OrderService.link(order));
+        }
+        return payment;
+    }
+
+    /**
+     * The order's own supplier answers a payment: got it (CONFIRMED) or not received. A not-received
+     * payment may later be confirmed; a confirmed one can't change. The payer is told.
+     *
+     * @throws ApiException PAYMENT_NOT_FOUND if it isn't a payment on the caller's own order;
+     *                      INVALID_PAYMENT_STATE if already confirmed
+     */
+    @Transactional
+    public PaymentResponse answer(Long projectId, Long paymentId, AckStatus status, String note) {
+        Payment payment = payments.findById(paymentId)
+                .filter(p -> p.getProject().getId().equals(projectId) && p.getOrder() != null)
+                .filter(p -> MoneyAccess.isOwnSupplier(p.getOrder()))
+                .orElseThrow(() -> new ApiException(ErrorCode.PAYMENT_NOT_FOUND));
+        String text = Text.trimToNull(note);
+        PaymentAck ack = acks.findByPaymentId(paymentId).orElse(null);
+        if (ack != null && ack.getStatus() == AckStatus.CONFIRMED) {
+            throw new ApiException(ErrorCode.INVALID_PAYMENT_STATE);
+        }
+        if (ack == null) {
+            ack = acks.save(new PaymentAck(payment, status, text));
+        } else {
+            ack.change(status, text);
+        }
+        acks.flush();
+        PurchaseOrder order = payment.getOrder();
+        audit.record(projectId, AuditTarget.PAYMENT, paymentId,
+                status == AckStatus.CONFIRMED ? AuditAction.CONFIRMED : AuditAction.DISPUTED,
+                order.getSupplier().displayName() + (status == AckStatus.CONFIRMED ? " got " : " did not get ")
+                        + plain(payment.getAmount()) + " for order " + order.getId() + (text != null ? ": " + text : ""));
+        notifications.notify(payment.getCreatedBy(), status == AckStatus.CONFIRMED
+                        ? NotificationType.PAYMENT_CONFIRMED : NotificationType.PAYMENT_NOT_RECEIVED,
+                order.getSupplier().displayName() + (status == AckStatus.CONFIRMED ? " confirmed ₹" : " says they didn't get ₹")
+                        + plain(payment.getAmount()) + " on order " + order.getId(), OrderService.link(order));
+        return PaymentResponse.from(payment, ack);
+    }
+
+    /**
+     * The order's supplier records money they got that the site hasn't entered. It waits for the paying
+     * side, who is told.
+     */
+    @Transactional
+    public ReceiptResponse addReceipt(Long projectId, Long orderId, ReceiptRequest request) {
+        PurchaseOrder order = orders.getOrThrow(orderId, projectId);
+        if (!MoneyAccess.isOwnSupplier(order)) {
+            throw new ApiException(ErrorCode.ORDER_NOT_FOUND);
+        }
+        if (!order.isPayable()) {
+            throw new ApiException(ErrorCode.INVALID_ORDER_STATE);
+        }
+        String mode = Codes.require(request.mode(), configService.paymentModes(), ErrorCode.INVALID_PAYMENT_MODE);
+        SupplierReceipt receipt = receipts.saveAndFlush(new SupplierReceipt(order, request.amount(),
+                request.receivedOn() != null ? request.receivedOn() : Dates.today(), mode,
+                Text.trimToNull(request.reference()), Text.trimToNull(request.note())));
+        audit.record(projectId, AuditTarget.RECEIPT, receipt.getId(), AuditAction.RECORDED,
+                order.getSupplier().displayName() + " says they got " + plain(request.amount()) + " " + mode
+                        + " for order " + orderId);
+        notifications.notify(order.getCreatedBy(), NotificationType.RECEIPT_RECORDED,
+                order.getSupplier().displayName() + " says they got ₹" + plain(request.amount()) + " on order "
+                        + orderId + ". Please confirm.", OrderService.link(order));
+        return ReceiptResponse.from(receipt);
+    }
+
+    /**
+     * Receipts on the project: the paying side sees those on its own orders, a supplier only theirs.
+     *
+     * @param status optional filter
+     */
+    @Transactional(readOnly = true)
+    public List<ReceiptResponse> receipts(Long projectId, ReceiptStatus status, Long orderId) {
+        Buyer side = money.side(projectId);
+        return receipts.findByProjectIdOrderByIdDesc(projectId).stream()
+                .filter(r -> MoneyAccess.isOwnSupplier(r.getOrder()) || side == r.getOrder().getBoughtBy())
+                .filter(r -> status == null || r.getStatus() == status)
+                .filter(r -> orderId == null || r.getOrder().getId().equals(orderId))
+                .map(ReceiptResponse::from)
+                .toList();
+    }
+
+    /**
+     * The paying side answers a receipt: yes creates a confirmed payment for it (checked against the
+     * balance like any payment); no sends it back with a note. The supplier is told.
+     */
+    @Transactional
+    public ReceiptResponse decideReceipt(Long projectId, Long receiptId, boolean accept, String note) {
+        SupplierReceipt receipt = receipts.findByIdAndProjectId(receiptId, projectId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RECEIPT_NOT_FOUND));
+        PurchaseOrder order = receipt.getOrder();
+        if (!money.pays(projectId, order)) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED);
+        }
+        if (receipt.getStatus() != ReceiptStatus.PENDING) {
+            throw new ApiException(ErrorCode.INVALID_RECEIPT_STATE);
+        }
+        String text = Text.trimToNull(note);
+        if (accept) {
+            PaymentSummary summary = forOrder(order);
+            if (summary.payable() != null && receipt.getAmount().compareTo(summary.payable()) > 0) {
+                throw new ApiException(ErrorCode.OVERPAYMENT);
+            }
+            Payment payment = payments.save(new Payment(receipt.getProject(), order, null, receipt.getAmount(),
+                    receipt.getReceivedOn(), receipt.getMode(), order.hasDeliveries() ? PaymentKind.PART
+                    : PaymentKind.ADVANCE, receipt.getReference(), "Entered by the supplier"
+                    + (receipt.getNote() != null ? ": " + receipt.getNote() : "")));
+            acks.save(new PaymentAck(payment, AckStatus.CONFIRMED, "Entered by the supplier"));
+            receipt.confirm(payment);
+            audit.record(projectId, AuditTarget.PAYMENT, payment.getId(), AuditAction.RECORDED,
+                    plain(payment.getAmount()) + " " + payment.getMode() + " for order " + order.getId()
+                            + ", from the supplier's entry");
+        } else {
+            receipt.reject(text);
+        }
+        receipts.flush();
+        audit.record(projectId, AuditTarget.RECEIPT, receiptId, accept ? AuditAction.CONFIRMED : AuditAction.REJECTED,
+                plain(receipt.getAmount()) + " for order " + order.getId() + (text != null ? ": " + text : ""));
+        notifications.notify(order.getSupplier().getUser() == null ? null : order.getSupplier().getUser().getId(),
+                NotificationType.RECEIPT_DECIDED, order.getProject().getName()
+                        + (accept ? " confirmed ₹" : " did not agree to ₹") + plain(receipt.getAmount())
+                        + " on order " + order.getId() + (!accept && text != null ? ": " + text : ""),
+                OrderService.link(order));
+        return ReceiptResponse.from(receipt);
+    }
+
+    private static String plain(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
     }
 
     /**
@@ -176,7 +338,9 @@ public class PaymentService {
             return cb.and(where.toArray(Predicate[]::new));
         };
         Page<Payment> page = payments.findAll(spec, params.pageable("paidOn", "id"));
-        return PageResponse.of(page, page.getContent().stream().map(PaymentResponse::from).toList(), total(spec));
+        Map<Long, PaymentAck> answers = acksFor(page.getContent());
+        return PageResponse.of(page, page.getContent().stream()
+                .map(p -> PaymentResponse.from(p, answers.get(p.getId()))).toList(), total(spec));
     }
 
     /** Sum of amount over every payment the filter matches (one query, not just one page). */
@@ -192,16 +356,39 @@ public class PaymentService {
     /** Payments against one order, oldest first. */
     @Transactional(readOnly = true)
     public List<PaymentResponse> listForOrder(Long orderId) {
-        return payments.findByOrderIdOrderByPaidOnAscIdAsc(orderId).stream().map(PaymentResponse::from).toList();
+        List<Payment> list = payments.findByOrderIdOrderByPaidOnAscIdAsc(orderId);
+        Map<Long, PaymentAck> answers = acksFor(list);
+        return list.stream().map(p -> PaymentResponse.from(p, answers.get(p.getId()))).toList();
     }
 
+    /** The order's money; only payments its supplier confirmed count as paid. */
     public PaymentSummary forOrder(PurchaseOrder order) {
-        BigDecimal paid = sum(payments.findByOrderIdOrderByPaidOnAscIdAsc(order.getId()));
-        return forOrder(order, paid);
+        List<Payment> list = payments.findByOrderIdOrderByPaidOnAscIdAsc(order.getId());
+        Map<Long, PaymentAck> answers = acksFor(list);
+        BigDecimal paid = BigDecimal.ZERO;
+        BigDecimal pending = BigDecimal.ZERO;
+        for (Payment p : list) {
+            if (PaymentResponse.state(p, answers.get(p.getId())) == PaymentState.CONFIRMED) {
+                paid = paid.add(p.getAmount());
+            } else {
+                pending = pending.add(p.getAmount());
+            }
+        }
+        return forOrder(order, paid, pending);
     }
 
-    public PaymentSummary forOrder(PurchaseOrder order, BigDecimal paid) {
-        return PaymentSummary.of(order.total(), paid, order.hasDeliveries());
+    public PaymentSummary forOrder(PurchaseOrder order, BigDecimal paid, BigDecimal pending) {
+        return PaymentSummary.of(order.total(), paid, pending, order.hasDeliveries());
+    }
+
+    /** Answers on these payments, by payment id. */
+    public Map<Long, PaymentAck> acksFor(List<Payment> list) {
+        List<Long> ids = list.stream().filter(p -> p.getOrder() != null).map(Payment::getId).toList();
+        Map<Long, PaymentAck> out = new HashMap<>();
+        if (!ids.isEmpty()) {
+            acks.findByPaymentIds(ids).forEach(a -> out.put(a.getPayment().getId(), a));
+        }
+        return out;
     }
 
     public PaymentSummary forMilestone(Milestone milestone, BigDecimal paid) {
@@ -212,10 +399,29 @@ public class PaymentService {
         return forMilestone(milestone, sum(payments.findByMilestoneIdOrderByPaidOnAscIdAsc(milestone.getId())));
     }
 
-    /** Total paid per order id, for every order of the project (one query). */
+    /** Confirmed total paid per order id, for every order of the project. */
     @Transactional(readOnly = true)
     public Map<Long, BigDecimal> paidByOrder(Long projectId) {
-        return paidBy(projectId, p -> p.getOrder() == null ? null : p.getOrder().getId());
+        return byOrder(projectId, true);
+    }
+
+    /** Recorded but not yet confirmed per order id, for every order of the project. */
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> pendingByOrder(Long projectId) {
+        return byOrder(projectId, false);
+    }
+
+    private Map<Long, BigDecimal> byOrder(Long projectId, boolean confirmed) {
+        List<Payment> list = payments.findByProjectIdOrderByPaidOnDescIdDesc(projectId);
+        Map<Long, PaymentAck> answers = acksFor(list);
+        Map<Long, BigDecimal> totals = new HashMap<>();
+        for (Payment p : list) {
+            if (p.getOrder() != null
+                    && (PaymentResponse.state(p, answers.get(p.getId())) == PaymentState.CONFIRMED) == confirmed) {
+                totals.merge(p.getOrder().getId(), p.getAmount(), BigDecimal::add);
+            }
+        }
+        return totals;
     }
 
     /** Total paid per milestone id, for every milestone of the project (one query). */

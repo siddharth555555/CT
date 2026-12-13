@@ -54,6 +54,12 @@ public class PurchaseOrder extends BaseEntity {
     @OrderBy("id")
     private List<OrderLine> lines = new ArrayList<>();
 
+    @Column(name = "expected_on")
+    private LocalDate expectedOn;
+
+    @Column(name = "opening_balance", nullable = false)
+    private boolean openingBalance;
+
     protected PurchaseOrder() {
         // for JPA
     }
@@ -65,8 +71,28 @@ public class PurchaseOrder extends BaseEntity {
         this.notes = notes;
     }
 
-    public void addLine(String item, String unit, BigDecimal quantity, BigDecimal rate) {
-        lines.add(new OrderLine(this, item, unit, quantity, rate));
+    public void addLine(String item, String itemName, String unit, BigDecimal quantity, BigDecimal rate) {
+        lines.add(new OrderLine(this, item, itemName, unit, quantity, rate));
+    }
+
+    /** When the supplier expects to deliver; set on placing, may change on accepting. */
+    public void expectOn(LocalDate date) {
+        this.expectedOn = date;
+    }
+
+    /**
+     * Makes this the opening balance a firm brings in for a dealer: one line, already delivered. It counts
+     * only for money (balances, lump sums), never for stock or alerts.
+     */
+    public void markOpeningBalance() {
+        this.openingBalance = true;
+        this.status = OrderStatus.DELIVERED;
+    }
+
+    /** Accepted but not fully delivered, and the expected date has passed. */
+    public boolean isLate(LocalDate today) {
+        return expectedOn != null && expectedOn.isBefore(today)
+                && (status == OrderStatus.ACCEPTED || status == OrderStatus.PARTLY_DELIVERED);
     }
 
     /** Supplier (or a member on their behalf) takes the order. */
@@ -137,6 +163,18 @@ public class PurchaseOrder extends BaseEntity {
         return status == OrderStatus.PARTLY_DELIVERED || status == OrderStatus.DELIVERED;
     }
 
+    /**
+     * What has arrived so far is worth (delivered x rate over lines with a rate). An opening balance counts
+     * in full, as if delivered.
+     */
+    public BigDecimal deliveredValue() {
+        if (openingBalance) {
+            return total() == null ? BigDecimal.ZERO : total();
+        }
+        return lines.stream().map(OrderLine::deliveredAmount).filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     /** Sum of line amounts, or null if any line has no rate yet. */
     public BigDecimal total() {
         BigDecimal sum = BigDecimal.ZERO;
@@ -179,6 +217,14 @@ public class PurchaseOrder extends BaseEntity {
             }
         }
         throw new ApiException(ErrorCode.INVALID_ORDER_STATE);
+    }
+
+    public LocalDate getExpectedOn() {
+        return expectedOn;
+    }
+
+    public boolean isOpeningBalance() {
+        return openingBalance;
     }
 
     public Project getProject() {

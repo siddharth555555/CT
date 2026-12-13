@@ -21,7 +21,7 @@ import java.util.Map;
  * @param deliveries      the trucks, oldest first, each with its photos
  * @param attachments     the bill's files, oldest first
  */
-public record OrderLineResponse(Long id, String item, String unit, BigDecimal quantity, BigDecimal rate,
+public record OrderLineResponse(Long id, String item, String itemName, String unit, BigDecimal quantity, BigDecimal rate,
                                 BigDecimal amount, BigDecimal deliveredQty, BigDecimal deliveredAmount,
                                 LocalDate deliveredOn, DeliveryStatus deliveryStatus, String billNo,
                                 LocalDate billDate, BigDecimal billAmount, boolean billAboveDelivered,
@@ -33,7 +33,7 @@ public record OrderLineResponse(Long id, String item, String unit, BigDecimal qu
      */
     public static OrderLineResponse from(OrderLine l, boolean rates, Map<Long, List<AttachmentResponse>> lineFiles,
                                          Map<Long, List<AttachmentResponse>> deliveryFiles) {
-        return new OrderLineResponse(l.getId(), l.getItem(), l.getUnit(), l.getQuantity(),
+        return new OrderLineResponse(l.getId(), l.getItem(), l.getItemName(), l.getUnit(), l.getQuantity(),
                 rates ? l.getRate() : null, rates ? l.amount() : null,
                 l.getDeliveredQty(), rates ? l.deliveredAmount() : null, l.getDeliveredOn(), l.getDeliveryStatus(),
                 l.getBillNo(), l.getBillDate(), rates ? l.getBillAmount() : null, rates && l.isBillAboveDelivered(),

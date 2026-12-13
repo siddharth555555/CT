@@ -1,5 +1,5 @@
 /** Display helpers: Indian rupee and date formats, and plain-language names for backend codes. */
-import type { AgreementStatus, AuditTarget, DeliveryStatus, MilestoneStatus, OrderStatus, PaymentStatus, Role, Stage, StagePhase } from './api'
+import type { AgreementStatus, AuditTarget, Category, DeliveryStatus, MilestoneStatus, OrderStatus, Payment, PaymentState, PaymentStatus, Role, Stage, StagePhase } from './api'
 
 const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 })
 
@@ -96,7 +96,8 @@ export const deliveryName: Record<DeliveryStatus, string> = {
 export const auditTargetName: Record<AuditTarget, string> = {
   PROJECT: 'Site', MEMBER: 'Person', SUPPLIER: 'Supplier', STAGE: 'Stage', MILESTONE: 'Payment terms',
   AGREEMENT: 'Agreement', ORDER: 'Order', ORDER_LINE: 'Order item', DELIVERY: 'Truck', PAYMENT: 'Payment',
-  ATTACHMENT: 'File', DAILY_LOG: 'Daily log',
+  ATTACHMENT: 'File', DAILY_LOG: 'Daily log', SUPPLIER_PAGE: 'Supplier page', CATALOG_ITEM: 'Catalog item',
+  CATEGORY: 'Category', RECEIPT: 'Money received', REVIEW: 'Review', STATEMENT: 'Statement link',
 }
 
 /** "BILL_SET" -> "bill set"; actions are codes from the backend, shown in plain words. */
@@ -158,3 +159,26 @@ export function categoryName(code: string): string {
 export function fileSize(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
+
+/** A payment the site recorded, as the supplier answered it. */
+export const paymentStateName: Record<PaymentState, string> = {
+  PENDING: 'Waiting for supplier', CONFIRMED: 'Supplier confirmed', NOT_RECEIVED: 'Supplier says not received',
+}
+
+/** A category's name from the list the backend gives (config supply.item-labels), else the code in words. */
+export function categoryLabel(categories: Category[] | undefined, code: string): string {
+  return categories?.find((c) => c.code === code)?.label ?? itemName(code)
+}
+
+/** ★★★★☆ for a rating, with the number for screen readers next to it. */
+export function stars(rating: number | null | undefined): string {
+  if (rating == null) return 'No ratings yet'
+  const full = Math.round(rating)
+  return `${'★'.repeat(full)}${'☆'.repeat(5 - full)} ${rating.toFixed(1)}`
+}
+
+/** One payment as a line: date, how, reference, and the supplier's note. */
+export function payLine(p: Payment): string {
+  return `${day(p.paidOn)}, ${modeName(p.mode)}${p.reference ? `, ${p.reference}` : ''}${p.batchId ? ', part of one lump sum' : ''}${p.ackNote ? `. ${p.ackNote}` : ''}`
+}
+

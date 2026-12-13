@@ -31,7 +31,11 @@ import com.ct.rbac.Permission;
 import com.ct.rbac.ProjectAccess;
 import com.ct.rbac.Role;
 import com.ct.security.CurrentUser;
+import com.ct.notify.NotificationService;
+import com.ct.notify.NotificationType;
 import com.ct.supplier.ProjectSupplier;
+import com.ct.user.AppUser;
+import com.ct.user.AppUserRepository;
 import com.ct.supplier.ProjectSupplierRepository;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
@@ -76,11 +80,16 @@ public class OrderService {
     private final DailyLogService dailyLogService;
     private final AuditLog audit;
     private final MoneyAccess money;
+    private final NotificationService notifications;
+    private final AppUserRepository users;
 
     public OrderService(PurchaseOrderRepository orders, ProjectRepository projects,
                         ProjectSupplierRepository projectSuppliers, ConfigService configService,
                         ProjectAccess access, PaymentService paymentService, AttachmentRepository attachments,
-                        DailyLogService dailyLogService, AuditLog audit, MoneyAccess money) {
+                        DailyLogService dailyLogService, AuditLog audit, MoneyAccess money,
+                        NotificationService notifications, AppUserRepository users) {
+        this.notifications = notifications;
+        this.users = users;
         this.audit = audit;
         this.money = money;
         this.orders = orders;
@@ -101,7 +110,28 @@ public class OrderService {
     @Transactional
     public OrderResponse place(Long projectId, CreateOrderRequest request) {
         PurchaseOrder order = newOrder(projectId, request.supplierId(), request.notes(), request.lines());
-        audit.record(projectId, AuditTarget.ORDER, order.getId(), AuditAction.PLACED, describe(order));
+        Integer leadDays = order.getSupplier().getLeadTimeDays();
+        order.expectOn(request.expectedOn() != null ? request.expectedOn()
+                : leadDays != null ? Dates.today().plusDays(leadDays) : null);
+        audit.record(projectId, AuditTarget.ORDER, order.getId(), AuditAction.PLACED, describe(order)
+                + (order.getExpectedOn() != null ? ", wanted by " + order.getExpectedOn() : ""));
+        notifications.notify(supplierUser(order), NotificationType.ORDER_PLACED,
+                "New order from " + order.getProject().getName() + ": " + summary(order), link(order));
+        return detail(projectId, order);
+    }
+
+    /**
+     * Brings in what a firm already owes a dealer from before CT: a delivered one-line order for the
+     * amount, so balances, lump sums and statements include it. It never counts for stock or alerts.
+     */
+    @Transactional
+    public OrderResponse openingBalance(Long projectId, Long supplierId, BigDecimal amount, String note) {
+        PurchaseOrder order = newOrder(projectId, supplierId, note == null ? "Opening balance" : note,
+                List.of(new OrderLineRequest("OTHER", "NOS", BigDecimal.ONE, amount, "Opening balance")));
+        order.markOpeningBalance();
+        orders.flush();
+        audit.record(projectId, AuditTarget.ORDER, order.getId(), AuditAction.PLACED,
+                "Opening balance " + plain(amount) + " for " + order.getSupplier().displayName());
         return detail(projectId, order);
     }
 
@@ -142,7 +172,7 @@ public class OrderService {
         for (OrderLineRequest line : lines) {
             String item = Codes.require(line.item(), allowedItems, ErrorCode.INVALID_SUPPLY_ITEM);
             String unit = Codes.require(line.unit(), allowedUnits, ErrorCode.INVALID_UNIT);
-            order.addLine(item, unit, line.quantity(), line.rate());
+            order.addLine(item, Text.trimToNull(line.itemName()), unit, line.quantity(), line.rate());
             items.add(item);
         }
         link.mergeItems(items);
@@ -208,6 +238,7 @@ public class OrderService {
         orders.findByIdIn(page.getContent().stream().map(PurchaseOrder::getId).toList())
                 .forEach(o -> loaded.put(o.getId(), o));
         Map<Long, BigDecimal> paid = paymentService.paidByOrder(projectId);
+        Map<Long, BigDecimal> pending = paymentService.pendingByOrder(projectId);
         List<OrderLine> lines = loaded.values().stream().flatMap(o -> o.getLines().stream()).toList();
         var lineFiles = attachments.forOrderLines(lines.stream().map(OrderLine::getId).toList());
         var deliveryFiles = attachments.forDeliveries(lines.stream()
@@ -215,8 +246,9 @@ public class OrderService {
         List<OrderResponse> items = page.getContent().stream()
                 .map(o -> loaded.get(o.getId()))
                 .map(o -> OrderResponse.from(o, money.seesMoney(projectId, o)
-                        ? paymentService.forOrder(o, paid.getOrDefault(o.getId(), BigDecimal.ZERO)) : null, null,
-                        money.seesRates(projectId, o), lineFiles, deliveryFiles))
+                        ? paymentService.forOrder(o, paid.getOrDefault(o.getId(), BigDecimal.ZERO),
+                        pending.getOrDefault(o.getId(), BigDecimal.ZERO)) : null, null,
+                        money.seesRates(projectId, o), lineFiles, deliveryFiles, siteFor(projectId, o)))
                 .toList();
         return PageResponse.of(page, items, null);
     }
@@ -235,19 +267,69 @@ public class OrderService {
      */
     @Transactional
     public OrderResponse accept(Long projectId, Long orderId) {
-        return change(projectId, orderId, AuditAction.ACCEPTED, o -> {
+        return accept(projectId, orderId, null);
+    }
+
+    /**
+     * Same as {@link #accept(Long, Long)}, optionally with a new expected delivery date; a changed date is
+     * recorded and the site is told.
+     */
+    @Transactional
+    public OrderResponse accept(Long projectId, Long orderId, LocalDate expectedOn) {
+        OrderResponse response = change(projectId, orderId, AuditAction.ACCEPTED, o -> {
             requireResponder(projectId, o);
             o.accept();
         });
+        PurchaseOrder order = orders.getOrThrow(orderId, projectId);
+        notifyCreator(order, NotificationType.ORDER_ACCEPTED,
+                order.getSupplier().displayName() + " accepted order " + orderId);
+        if (expectedOn != null && !expectedOn.equals(order.getExpectedOn())) {
+            LocalDate before = order.getExpectedOn();
+            order.expectOn(expectedOn);
+            orders.flush();
+            audit.record(projectId, AuditTarget.ORDER, orderId, AuditAction.UPDATED,
+                    new Changes().field("expected", before, expectedOn).text());
+            notifyCreator(order, NotificationType.ORDER_DATE_CHANGED,
+                    order.getSupplier().displayName() + " will deliver order " + orderId + " on " + expectedOn);
+            return detail(projectId, order);
+        }
+        return response;
     }
 
     /** The supplier can't supply. Same "who" rule as {@link #accept}. */
     @Transactional
     public OrderResponse reject(Long projectId, Long orderId) {
-        return change(projectId, orderId, AuditAction.REJECTED, o -> {
+        OrderResponse response = change(projectId, orderId, AuditAction.REJECTED, o -> {
             requireResponder(projectId, o);
             o.reject();
         });
+        PurchaseOrder order = orders.getOrThrow(orderId, projectId);
+        notifyCreator(order, NotificationType.ORDER_REJECTED,
+                order.getSupplier().displayName() + " can't supply order " + orderId);
+        return response;
+    }
+
+    private void notifyCreator(PurchaseOrder order, NotificationType type, String title) {
+        if (!order.getCreatedBy().equals(CurrentUser.id())) {
+            notifications.notify(order.getCreatedBy(), type, title, link(order));
+        }
+    }
+
+    private static Long supplierUser(PurchaseOrder order) {
+        return order.getSupplier().getUser() == null ? null : order.getSupplier().getUser().getId();
+    }
+
+    /** App route to the order, used as an alert's link. */
+    public static String link(PurchaseOrder order) {
+        return "#/p/" + order.getProject().getId() + "/orders/" + order.getId();
+    }
+
+    /** "CEMENT 100 BAG, SAND 2 TRUCK" for alerts. */
+    private static String summary(PurchaseOrder order) {
+        return order.getLines().stream()
+                .map(l -> (l.getItemName() != null ? l.getItemName() : l.getItem()) + " " + plain(l.getQuantity())
+                        + " " + l.getUnit())
+                .collect(Collectors.joining(", "));
     }
 
     private void requireResponder(Long projectId, PurchaseOrder order) {
@@ -360,6 +442,12 @@ public class OrderService {
         audit.record(projectId, AuditTarget.DELIVERY, deliveryId, action,
                 "order " + orderId + ": " + delivery.getLine().getItem() + " " + plain(delivery.getQuantity()) + " "
                         + delivery.getLine().getUnit() + (wasConfirmed ? ", after it was confirmed" : ""));
+        if (!ok) {
+            notifications.notify(supplierUser(order), NotificationType.DELIVERY_DISPUTED,
+                    order.getProject().getName() + " disputed a truck on order " + orderId + ": "
+                            + delivery.getLine().getItem() + " " + plain(delivery.getQuantity()) + " "
+                            + delivery.getLine().getUnit(), link(order));
+        }
         orders.flush();
         return detail(projectId, order);
     }
@@ -394,7 +482,9 @@ public class OrderService {
     /** The project's orders that count (not rejected or cancelled), with supplier and lines. */
     @Transactional(readOnly = true)
     public List<PurchaseOrder> liveOrders(Long projectId) {
-        return orders.findByProjectIdAndStatusNotIn(projectId, DEAD);
+        return orders.findByProjectIdAndStatusNotIn(projectId, DEAD).stream()
+                .filter(o -> !o.isOpeningBalance())
+                .toList();
     }
 
     private static BigDecimal[] zeros() {
@@ -420,10 +510,27 @@ public class OrderService {
         var lineFiles = attachments.forOrderLines(order.getLines().stream().map(OrderLine::getId).toList());
         var deliveryFiles = attachments.forDeliveries(order.getLines().stream()
                 .flatMap(l -> l.getDeliveries().stream()).map(Delivery::getId).toList());
+        OrderResponse.Site site = siteFor(projectId, order);
         return seesMoney
                 ? OrderResponse.from(order, paymentService.forOrder(order),
-                        paymentService.listForOrder(order.getId()), seesRates, lineFiles, deliveryFiles)
-                : OrderResponse.from(order, null, null, seesRates, lineFiles, deliveryFiles);
+                        paymentService.listForOrder(order.getId()), seesRates, lineFiles, deliveryFiles, site)
+                : OrderResponse.from(order, null, null, seesRates, lineFiles, deliveryFiles, site);
+    }
+
+    /**
+     * Where to deliver, for the order's own supplier once they've accepted: the site's address (site
+     * details) and the phone of whoever placed the order. Nobody else gets it here.
+     */
+    private OrderResponse.Site siteFor(Long projectId, PurchaseOrder order) {
+        if (!isSupplier(projectId) || !isOwn(order) || order.getStatus() == OrderStatus.PLACED
+                || DEAD.contains(order.getStatus())) {
+            return null;
+        }
+        Map<String, String> attrs = order.getProject().getAttributes();
+        String address = java.util.stream.Stream.of(attrs.get("ADDRESS"), attrs.get("CITY"), attrs.get("PINCODE"))
+                .filter(java.util.Objects::nonNull).collect(Collectors.joining(", "));
+        String phone = users.findById(order.getCreatedBy()).map(AppUser::getPhone).orElse(null);
+        return new OrderResponse.Site(order.getProject().getName(), address.isEmpty() ? null : address, phone);
     }
 
     /**

@@ -81,7 +81,8 @@ public class MoneyAccess {
         return milestone.getPayee() != null && milestone.getPayee().getId().equals(CurrentUser.id());
     }
 
-    private static boolean isOwnSupplier(PurchaseOrder order) {
+    /** The caller is the order's own supplier. */
+    public static boolean isOwnSupplier(PurchaseOrder order) {
         return order.getSupplier().getUser() != null
                 && order.getSupplier().getUser().getId().equals(CurrentUser.id());
     }

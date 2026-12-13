@@ -72,6 +72,7 @@ p { margin: 0; }
 .page > main { flex: 1; padding: 12px 16px 28px; display: flex; flex-direction: column; gap: 20px; }
 .desk-only { display: none; }
 .phone-only { display: flex; }
+ul.phone-only { display: block; }
 
 .tabs {
   position: sticky; bottom: 0; z-index: 5; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
@@ -142,7 +143,7 @@ p { margin: 0; }
 .list .item { display: flex; align-items: center; gap: 12px; padding: 14px 4px; text-decoration: none; color: inherit; }
 .list a.item:hover, .list button.item:hover { background: #F8F9FB; }
 .list button.item { width: 100%; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; }
-.list .item > span:not(.dot):not(.pill) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.list .item > span:not(.dot):not(.pill):not(.row-btns) { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .list .item strong { display: block; font-size: 17px; font-weight: 600; }
 .list a.item::after { content: ''; flex: 0 0 8px; height: 8px; border-right: 2px solid var(--input); border-top: 2px solid var(--input); transform: rotate(45deg); margin-right: 6px; }
 .list.plain a.item::after { display: none; }
@@ -431,3 +432,40 @@ textarea:focus-visible, .chip:focus-visible, .link-button:focus-visible, .segmen
 .icon-btn:hover:not(:disabled) { border-color: var(--navy); background: var(--ground); }
 .icon-btn:disabled { opacity: .35; cursor: not-allowed; }
 .btn.small-btn { min-height: 44px; padding: 0 12px; font-size: 15px; flex: 0 0 auto; }
+
+/* Bell with its unread count (phone top bar and laptop sidebar). */
+.badge {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px;
+  border-radius: 999px; background: var(--rust); color: #fff; font-size: 13px; font-weight: 700; margin-left: auto;
+}
+.topbar .bell { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; color: var(--navy); border-radius: 12px; }
+.topbar .bell .badge { position: absolute; top: 0; right: -4px; margin: 0; }
+.unread { background: var(--rust-tint); }
+
+/* Star rating picker: radios under big stars. */
+.stars { border: 0; padding: 0; margin: 0; display: flex; gap: 4px; }
+.stars legend { font-size: 15px; font-weight: 600; margin-bottom: 6px; padding: 0; }
+.stars label { position: relative; font-size: 34px; line-height: 1; color: var(--line); cursor: pointer; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.stars label.on { color: var(--amber); }
+.stars input { position: absolute; opacity: 0; }
+.stars label:has(input:focus-visible) { outline: 3px solid var(--navy); outline-offset: 2px; border-radius: 8px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Simple tables (sales, statement). */
+.table { width: 100%; border-collapse: collapse; font-size: 15px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.table th, .table td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #EDEFF3; }
+.table th { font-size: 14px; color: var(--slate); font-weight: 600; background: var(--ground); }
+.table td.num, .table th.num { text-align: right; }
+.table-wrap { overflow-x: auto; }
+
+/* View switch (admin, supplier payments). */
+.switch { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.switch a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--input); border-radius: 999px; color: var(--navy); text-decoration: none; font-weight: 600; font-size: 15px; }
+.switch a[aria-current='page'] { background: var(--navy); color: #fff; border-color: var(--navy); }
+
+/* A printed statement: no app chrome. */
+@media print {
+  .no-print, .statement-cards { display: none !important; }
+  .print-show { display: block !important; }
+  .page { padding: 0 !important; }
+}

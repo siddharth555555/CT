@@ -13,5 +13,13 @@ public enum AuditTarget {
     DELIVERY,
     PAYMENT,
     ATTACHMENT,
-    DAILY_LOG
+    DAILY_LOG,
+    /** A supplier's own page; also admin hides and user reports (no project). */
+    SUPPLIER_PAGE,
+    CATALOG_ITEM,
+    /** A category in config supply.items (target id 0). */
+    CATEGORY,
+    RECEIPT,
+    REVIEW,
+    STATEMENT
 }

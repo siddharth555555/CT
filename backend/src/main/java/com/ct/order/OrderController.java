@@ -2,6 +2,7 @@ package com.ct.order;
 
 import com.ct.common.ListParams;
 import com.ct.common.PageResponse;
+import com.ct.order.dto.AcceptOrderRequest;
 import com.ct.order.dto.BillRequest;
 import com.ct.order.dto.CorrectDeliveryRequest;
 import com.ct.order.dto.CreateOrderRequest;
@@ -72,8 +73,9 @@ public class OrderController {
     /** The supplier, the owner, or whoever placed it for a supplier not on the app yet (checked in the service). */
     @PostMapping("/orders/{orderId}/accept")
     @PreAuthorize("@access.can(#projectId, 'RESPOND_ORDER') or @access.can(#projectId, 'PLACE_ORDER')")
-    public OrderResponse accept(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId) {
-        return orderService.accept(projectId, orderId);
+    public OrderResponse accept(@PathVariable @Positive Long projectId, @PathVariable @Positive Long orderId,
+                                @RequestBody(required = false) AcceptOrderRequest request) {
+        return orderService.accept(projectId, orderId, request == null ? null : request.expectedOn());
     }
 
     @PostMapping("/orders/{orderId}/reject")

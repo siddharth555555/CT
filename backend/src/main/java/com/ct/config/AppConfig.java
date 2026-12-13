@@ -34,6 +34,11 @@ public class AppConfig extends BaseEntity {
         return configValue;
     }
 
+    /** Sets a new value (only CT admin screens do this; everything else is edited in the database). */
+    public void change(String value) {
+        this.configValue = value;
+    }
+
     public String getDescription() {
         return description;
     }

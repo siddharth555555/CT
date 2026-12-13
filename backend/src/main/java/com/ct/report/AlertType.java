@@ -9,5 +9,11 @@ public enum AlertType {
     /** A truck has waited longer than {@code alerts.unconfirmed-days} for the site's check. */
     DELIVERY_UNCONFIRMED,
     /** A line's bill amount is more than what was delivered is worth (delivered x rate). */
-    BILL_ABOVE_DELIVERED
+    BILL_ABOVE_DELIVERED,
+    /** An accepted order is past its expected delivery date and not fully delivered. */
+    ORDER_LATE,
+    /** The supplier says a payment you recorded didn't reach them. */
+    PAYMENT_NOT_RECEIVED,
+    /** The supplier entered money they got that you haven't confirmed yet. */
+    RECEIPT_WAITING
 }
